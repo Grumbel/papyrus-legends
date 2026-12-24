@@ -1,0 +1,66 @@
+{
+  description = "IndyCar Racing (1993) on Linux with SDL3 and OpenGL";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+  outputs = { self, nixpkgs }:
+    let
+      forLinux = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
+    in {
+      packages = forLinux (system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          nuked-opl3 = pkgs.fetchFromGitHub {
+            owner = "nukeykt";
+            repo = "Nuked-OPL3";
+            rev = "267ec689abd2792469698a85bec1ebb4d57254ce";
+            hash = "sha256-Fj1rY3bX6nPJVT1cw8F+0MS9KjZnUqOKoWNOhJ4oCO0=";
+          };
+          indycar = pkgs.stdenv.mkDerivation {
+            pname = "indycar";
+            version = "0.1.0";
+            src = ./src;
+            strictDeps = true;
+            nativeBuildInputs = [ pkgs.pkg-config ];
+            buildInputs = [ pkgs.sdl3 pkgs.unicorn pkgs.libepoxy ];
+            buildPhase = ''
+              runHook preBuild
+              modules="sdl3 unicorn epoxy"
+              "$CC" -O2 -std=c17 -Wall -Wextra -I${nuked-opl3} $(pkg-config --cflags $modules) \
+                -o indycar *.c ${nuked-opl3}/opl3.c $(pkg-config --libs $modules) -lm
+              runHook postBuild
+            '';
+            installPhase = ''
+              runHook preInstall
+              install -Dm755 indycar "$out/bin/indycar"
+              runHook postInstall
+            '';
+            meta.mainProgram = "indycar";
+          };
+          dosbox = pkgs.writeShellApplication {
+            name = "indycar-dosbox";
+            runtimeInputs = [ pkgs.dosbox-x ];
+            text = ''
+              if [[ $# != 1 || ! -f "$1/INDYCAR.EXE" ]]; then
+                echo "Usage: indycar-dosbox GAME_DIRECTORY (runs the original in DOSBox-X)" >&2
+                exit 2
+              fi
+              cd -- "$1"
+              exec dosbox-x -defaultconf -fastlaunch -exit -c 'mount c .' -c 'c:' -c INDYCAR.EXE
+            '';
+          };
+        in {
+          inherit indycar;
+          indycar-dosbox = dosbox;
+          default = indycar;
+        });
+      devShells = forLinux (system:
+        let pkgs = nixpkgs.legacyPackages.${system};
+        in {
+          default = pkgs.mkShell {
+            inputsFrom = [ self.packages.${system}.indycar ];
+            packages = [ (pkgs.python3.withPackages (p: [ p.capstone p.numpy p.pillow p.unicorn ])) ];
+          };
+        });
+    };
+}

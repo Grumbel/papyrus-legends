@@ -1,0 +1,43 @@
+# Reverse-engineering notes
+
+All addresses are linked addresses in `INDYCAR.EXE` 1.05 (742377 bytes).
+The host loads the image 400000h higher, so add 400000h for the runtime
+address.
+
+## Executable
+
+`INDYCAR.EXE` is a DOS/4G program built with Watcom C. The LE image
+starts at file offset 27BDCh, behind a second MZ header at 25D24h. The
+data pages are relative to that second MZ header.
+
+| Object | Address | Contents |
+| --- | --- | --- |
+| 1 | 10000h–5F799h | Code |
+| 2 | 60000h–E2B80h | Data, zero-initialized memory and stack |
+
+The program takes selector 40h (BIOS data area) for granted. The sound
+drivers (`A32*.DLL`) are LX modules that the Miles AIL/32 loader inside
+the game relocates itself.
+
+## Routines
+
+| Address | Purpose |
+| --- | --- |
+| 10363h | AIL timer interrupt |
+| 126F0h | Times 1000 joystick port reads |
+| 128C0h | Reads the joystick axes from port 201h |
+| 13BECh | Serial port interrupt |
+| 1932Ch | Keyboard interrupt, scan codes in 77FD8h |
+| 53D40h | Open file, always for reading and writing |
+| 53DC2h | Read file |
+| 54290h | Set VGA palette |
+| 542B0h | Set video mode |
+
+## Unicorn
+
+Unicorn 2.1.4 loses the zero flag when `LOOPE` ends because ECX reached
+zero. The joystick loop at 128F6h relies on it. The host places a code
+hook on the instruction at 12918h, which makes Unicorn store the flags.
+
+Leaving `uc_emu_start` costs about 10 µs, so the host stops the CPU only
+to deliver an interrupt.

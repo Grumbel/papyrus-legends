@@ -1,0 +1,157 @@
+/* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
+
+#include "video.h"
+
+#include <stdlib.h>
+
+#include <epoxy/gl.h>
+
+static const char vertex_source[] =
+    "#version 330 core\n"
+    "out vec2 uv;\n"
+    "void main() {\n"
+    "    vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1);\n"
+    "    uv = vec2(p.x, 1.0 - p.y);\n"
+    "    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n"
+    "}\n";
+
+static const char fragment_source[] =
+    "#version 330 core\n"
+    "in vec2 uv;\n"
+    "out vec4 color;\n"
+    "uniform sampler2D frame;\n"
+    "void main() { color = vec4(texture(frame, uv).rgb, 1.0); }\n";
+
+static GLuint compile(GLenum type, const char *source)
+{
+    GLuint shader = glCreateShader(type);
+    glShaderSource(shader, 1, &source, NULL);
+    glCompileShader(shader);
+    GLint ok;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[2048];
+        glGetShaderInfoLog(shader, sizeof log, NULL, log);
+        SDL_LogError(SDL_LOG_CATEGORY_RENDER, "Shader: %s", log);
+    }
+    return shader;
+}
+
+unsigned video_program(const char *vertex, const char *fragment)
+{
+    GLuint program = glCreateProgram();
+    GLuint shaders[2] = { compile(GL_VERTEX_SHADER, vertex), compile(GL_FRAGMENT_SHADER, fragment) };
+    for (int i = 0; i < 2; ++i) {
+        glAttachShader(program, shaders[i]);
+        glDeleteShader(shaders[i]);
+    }
+    glLinkProgram(program);
+    GLint ok;
+    glGetProgramiv(program, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[2048];
+        glGetProgramInfoLog(program, sizeof log, NULL, log);
+        SDL_LogError(SDL_LOG_CATEGORY_RENDER, "Program: %s", log);
+        glDeleteProgram(program);
+        return 0;
+    }
+    return program;
+}
+
+bool video_open(Video *v, bool hidden)
+{
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+    v->window = SDL_CreateWindow("IndyCar Racing", 960, 720,
+                                 SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE |
+                                 (hidden ? SDL_WINDOW_HIDDEN : 0));
+    if (v->window)
+        v->context = SDL_GL_CreateContext(v->window);
+    if (!v->context) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO, "OpenGL 3.3: %s", SDL_GetError());
+        return false;
+    }
+    /* Presenting must not hold up the emulated CPU. */
+    SDL_GL_SetSwapInterval(0);
+    v->program = video_program(vertex_source, fragment_source);
+    if (!v->program)
+        return false;
+    glGenVertexArrays(1, &v->vertex_array);
+    glGenTextures(1, &v->texture);
+    glBindTexture(GL_TEXTURE_2D, v->texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, VGA_WIDTH, VGA_HEIGHT, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    return true;
+}
+
+void video_close(Video *v)
+{
+    if (v->context)
+        SDL_GL_DestroyContext(v->context);
+    if (v->window)
+        SDL_DestroyWindow(v->window);
+}
+
+void video_palette(Video *v, const uint8_t dac[768])
+{
+    for (int i = 0; i < 256; ++i) {
+        uint32_t color = 0xff000000;
+        for (int c = 0; c < 3; ++c) {
+            uint32_t value = dac[3 * i + c] & 63;
+            color |= (value << 2 | value >> 4) << (8 * c);
+        }
+        v->colors[i] = color;
+    }
+}
+
+void video_viewport(const Video *v, int *x, int *y, int *width, int *height)
+{
+    int w = 0, h = 0;
+    SDL_GetWindowSizeInPixels(v->window, &w, &h);
+    *width = SDL_min(w, h * 4 / 3);
+    *height = SDL_min(h, w * 3 / 4);
+    *x = (w - *width) / 2;
+    *y = (h - *height) / 2;
+}
+
+void video_draw(Video *v, const uint8_t *indices)
+{
+    if (!v->program)
+        return;
+    static uint32_t pixels[VGA_PIXELS];
+    for (int i = 0; i < VGA_PIXELS; ++i)
+        pixels[i] = v->colors[indices[i]];
+    int x, y, width, height;
+    video_viewport(v, &x, &y, &width, &height);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glViewport(x, y, width, height);
+    glUseProgram(v->program);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, v->texture);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, VGA_WIDTH, VGA_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    glBindVertexArray(v->vertex_array);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    SDL_GL_SwapWindow(v->window);
+}
+
+bool video_save(const Video *v, const uint8_t *indices, const char *path)
+{
+    SDL_Surface *surface = SDL_CreateSurface(VGA_WIDTH, VGA_HEIGHT, SDL_PIXELFORMAT_ABGR8888);
+    if (!surface)
+        return false;
+    for (int y = 0; y < VGA_HEIGHT; ++y) {
+        uint32_t *row = (uint32_t *)((uint8_t *)surface->pixels + y * surface->pitch);
+        for (int x = 0; x < VGA_WIDTH; ++x)
+            row[x] = v->colors[indices[y * VGA_WIDTH + x]];
+    }
+    bool ok = SDL_SaveBMP(surface, path);
+    SDL_DestroySurface(surface);
+    return ok;
+}
