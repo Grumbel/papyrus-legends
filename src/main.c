@@ -1019,7 +1019,8 @@ int main(int argc, char **argv)
         desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
         desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
         desc.name = "Script";
-        h->virtual_pad = SDL_OpenJoystick(SDL_AttachVirtualJoystick(&desc));
+        h->pad.only = SDL_AttachVirtualJoystick(&desc);
+        h->virtual_pad = SDL_OpenJoystick(h->pad.only);
         /* Trigger axes rest at their minimum. */
         SDL_SetJoystickVirtualAxis(h->virtual_pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, -32768);
         SDL_SetJoystickVirtualAxis(h->virtual_pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);

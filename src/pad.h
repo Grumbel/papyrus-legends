@@ -13,6 +13,7 @@ typedef enum { PAD_MENU, PAD_PIT, PAD_DRIVING } PadMode;
    The keyboard keeps working next to it. */
 typedef struct {
     SDL_Gamepad *gamepad;
+    SDL_JoystickID only; /* Ignore all others, for scripts, unless 0. */
     PadMode mode;
     float steer, throttle, brake;  /* -1 to 1 and 0 to 1. */
     bool steer_owner, pedal_owner; /* The pad was used after the keyboard. */

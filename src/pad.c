@@ -140,16 +140,17 @@ static void button(Pad *pad, Input *input, SDL_GamepadButton which, bool down, u
 
 void pad_event(Pad *pad, Input *input, const SDL_Event *event, uint64_t now)
 {
+    SDL_JoystickID id = pad->gamepad ? SDL_GetGamepadID(pad->gamepad) : 0;
     switch (event->type) {
     case SDL_EVENT_GAMEPAD_ADDED:
-        if (!pad->gamepad) {
+        if (!pad->gamepad && (!pad->only || pad->only == event->gdevice.which)) {
             pad->gamepad = SDL_OpenGamepad(event->gdevice.which);
             if (pad->gamepad)
                 SDL_Log("Gamepad: %s", SDL_GetGamepadName(pad->gamepad));
         }
         break;
     case SDL_EVENT_GAMEPAD_REMOVED:
-        if (pad->gamepad && SDL_GetGamepadID(pad->gamepad) == event->gdevice.which) {
+        if (id && id == event->gdevice.which) {
             release_all(pad, input);
             pad_close(pad);
             int count = 0;
@@ -161,10 +162,13 @@ void pad_event(Pad *pad, Input *input, const SDL_Event *event, uint64_t now)
         break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
     case SDL_EVENT_GAMEPAD_BUTTON_UP:
-        button(pad, input, (SDL_GamepadButton)event->gbutton.button, event->gbutton.down, now);
+        if (event->gbutton.which == id)
+            button(pad, input, (SDL_GamepadButton)event->gbutton.button, event->gbutton.down, now);
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
         int value = event->gaxis.value;
+        if (event->gaxis.which != id)
+            break;
         switch (event->gaxis.axis) {
         case SDL_GAMEPAD_AXIS_LEFTX:
             pad->steer = stick((Sint16)value);
