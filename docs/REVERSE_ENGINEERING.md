@@ -51,6 +51,23 @@ ESI, brake in ECX and reverse in EDI (0 to 400h), and steering at
 | 90EE8h | Speed in tenths of a mile per hour |
 | 3CB19h | Dispatcher of the hotkeys on the track |
 
+## Frame rate
+
+The game draws one frame per simulation tick, 15 per second at most. After
+a frame `1A9D0h` spins until the timer sets 6325Ch. The time it spends
+there, compared to a calibration at startup, controls the automatic
+detail.
+
+## Self-modifying code
+
+The texture mappers at 58434h-5BC40h, the polygon edge stepper at 5675Ch
+and the ground spans at 31957h-326xxh store step sizes into the operands
+of their own instructions. Unicorn translates such code again after every
+store, which took 90% of the time and made the game drop its textures.
+`unpatch.c` turns these operands into variables when loading the program.
+It finds them through the fixup table: a fixup in the code that points to
+an instruction's immediate operand.
+
 ## Unicorn
 
 Unicorn 2.1.4 loses the zero flag when `LOOPE` ends because ECX reached

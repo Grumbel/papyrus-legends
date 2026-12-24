@@ -3,6 +3,7 @@
 #include "le.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct {
@@ -45,6 +46,19 @@ static bool find_header(Reader *in, size_t *mz, size_t *le)
     return false;
 }
 
+static bool add_fixup(LeImage *image, uint32_t address)
+{
+    size_t count = image->fixup_count;
+    if (!(count & (count - 1)) || !count) {
+        uint32_t *grown = realloc(image->fixups, (count ? 2 * count : 1) * sizeof *grown);
+        if (!grown)
+            return false;
+        image->fixups = grown;
+    }
+    image->fixups[image->fixup_count++] = address;
+    return true;
+}
+
 enum { MAX_OBJECTS = 8 };
 
 typedef struct {
@@ -55,6 +69,7 @@ bool le_load(const uint8_t *file, size_t size, uint8_t *memory, size_t memory_si
              uint32_t delta, uint16_t data_selector, LeImage *image)
 {
     Reader in = { .data = file, .size = size };
+    *image = (LeImage){0};
     size_t mz, le;
     if (!find_header(&in, &mz, &le)) {
         fprintf(stderr, "indycar: no DOS/4G LE program in the executable\n");
@@ -74,7 +89,6 @@ bool le_load(const uint8_t *file, size_t size, uint8_t *memory, size_t memory_si
         goto invalid;
 
     Object objects[MAX_OBJECTS];
-    image->end = 0;
     for (uint32_t i = 0; i < object_count; ++i) {
         size_t entry = object_table + 24 * i;
         Object *object = &objects[i];
@@ -141,6 +155,8 @@ bool le_load(const uint8_t *file, size_t size, uint8_t *memory, size_t memory_si
                     if ((int64_t)address + where < 0 || (int64_t)address + where + bytes > (int64_t)memory_size)
                         goto invalid;
                     put(memory + address + where, value, bytes);
+                    if (bytes == 4 && !add_fixup(image, (uint32_t)((int64_t)address + where)))
+                        goto invalid;
                 }
                 if (list)
                     at += 2 * count;
@@ -153,6 +169,8 @@ bool le_load(const uint8_t *file, size_t size, uint8_t *memory, size_t memory_si
         goto invalid;
     image->entry = objects[entry_object - 1].base + get(&in, le + 0x1c, 4);
     image->stack = objects[stack_object - 1].base + get(&in, le + 0x24, 4);
+    image->code_start = objects[entry_object - 1].base;
+    image->code_end = image->code_start + objects[entry_object - 1].size;
     if (!in.failed)
         return true;
 

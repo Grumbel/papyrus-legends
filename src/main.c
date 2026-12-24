@@ -17,6 +17,7 @@
 #include "machine.h"
 #include "pad.h"
 #include "sound.h"
+#include "unpatch.h"
 #include "video.h"
 
 enum {
@@ -847,6 +848,10 @@ int main(int argc, char **argv)
         return 1;
     free(file);
     h->machine.trace = getenv("INDY_TRACE") != NULL;
+    int changed = getenv("INDY_NO_UNPATCH") ? 0 : unpatch_code(&h->machine, &image, &image.end);
+    if (h->machine.trace)
+        fprintf(stderr, "rewrote %d self-modified instructions\n", changed);
+    free(image.fixups);
     h->machine.extended_start = (image.end + 0xffff) & ~0xffffu;
     uc_reg_write(h->machine.uc, UC_X86_REG_ESP, &image.stack);
 

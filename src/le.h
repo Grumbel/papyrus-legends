@@ -13,6 +13,9 @@ typedef struct {
     uint32_t entry;
     uint32_t stack;
     uint32_t end; /* First free address after the last object. */
+    uint32_t code_start, code_end;
+    uint32_t *fixups; /* Addresses of all 32-bit fixups, owned by the caller. */
+    size_t fixup_count;
 } LeImage;
 
 /* Copies all objects to memory at their linked address plus delta and

@@ -18,6 +18,7 @@ docs/REVERSE_ENGINEERING.md the original executable.
   VGA ports and scripts.
 - `machine.c`: CPU setup, descriptors, memory allocation and DPMI.
 - `le.c`: executable loader.
+- `unpatch.c`: rewrites the game's self-modifying code for speed.
 - `dos.c`: INT 21h and the overlay of user files over the game directory.
 - `sound.c`: Sound Blaster and OPL on one sample timeline.
 - `input.c`: keyboard scan codes.
