@@ -1,0 +1,365 @@
+/* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
+
+#include "render.h"
+
+#include <math.h>
+#include <stddef.h>
+#include <stdlib.h>
+
+#include <epoxy/gl.h>
+
+struct RenderVertex {
+    float x, y, w, u, v;
+    uint32_t color;
+};
+
+struct RenderBatch {
+    int first, count;
+    unsigned texture;
+};
+
+static const char vertex_source[] =
+    "#version 330 core\n"
+    "layout(location = 0) in vec3 position;\n"
+    "layout(location = 1) in vec2 coordinates;\n"
+    "layout(location = 2) in vec4 tint;\n"
+    "out vec2 uv;\n"
+    "out vec4 shade;\n"
+    "void main() {\n"
+    "    uv = coordinates;\n"
+    "    shade = tint;\n"
+    "    gl_Position = vec4(position.xy, 0.0, position.z);\n"
+    "}\n";
+
+static const char fragment_source[] =
+    "#version 330 core\n"
+    "in vec2 uv;\n"
+    "in vec4 shade;\n"
+    "out vec4 color;\n"
+    "uniform sampler2D image;\n"
+    "void main() { color = texture(image, uv) * shade; }\n";
+
+bool render_open(Renderer *r)
+{
+    r->program = video_program(vertex_source, fragment_source);
+    if (!r->program)
+        return false;
+    glGenVertexArrays(1, &r->vertex_array);
+    glBindVertexArray(r->vertex_array);
+    glGenBuffers(1, &r->vertex_buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, r->vertex_buffer);
+    GLsizei stride = sizeof(struct RenderVertex);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void *)0);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(struct RenderVertex, u));
+    glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride,
+                          (void *)offsetof(struct RenderVertex, color));
+    for (unsigned i = 0; i < 3; ++i)
+        glEnableVertexAttribArray(i);
+    glGenTextures(1, &r->white);
+    glBindTexture(GL_TEXTURE_2D, r->white);
+    const uint32_t white = 0xffffffff;
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &white);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    return true;
+}
+
+void render_close(Renderer *r)
+{
+    SDL_free(r->cameras);
+    SDL_free(r->vertices);
+    SDL_free(r->batches);
+}
+
+static void *reserve(void *data, int count, int *space, size_t size)
+{
+    if (count <= *space)
+        return data;
+    int larger = SDL_max(count, 2 * *space);
+    void *grown = SDL_realloc(data, (size_t)larger * size);
+    if (!grown)
+        abort();
+    *space = larger;
+    return grown;
+}
+
+/* Motion between two frames */
+
+enum {
+    MAX_MOTION = 1000000,   /* Per frame. A race car moves 130000. */
+    LONGEST_FRAME = 150000000,
+};
+
+static Transform relative(const Scene *s, int index)
+{
+    const SceneMatrix *m = &s->matrices[index];
+    Transform parent = transform_inverse(m->parent >= 0 ? &s->matrices[m->parent].to_camera : &m->base);
+    return transform_multiply(&parent, &m->to_camera);
+}
+
+static double distance(const double a[3], const double b[3])
+{
+    return sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) +
+                (a[2] - b[2]) * (a[2] - b[2]));
+}
+
+/* A camera's position is that of the world around it, so the point to
+   compare is the eye. */
+static void location(const Transform *t, bool camera, double out[3])
+{
+    Transform eye;
+    if (camera) {
+        eye = transform_inverse(t);
+        t = &eye;
+    }
+    memcpy(out, t->position, sizeof t->position);
+}
+
+static void normalize(double *v)
+{
+    double length = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    for (int i = 0; i < 3 && length > 0; ++i)
+        v[i] /= length;
+}
+
+static Transform blend(const Transform *a, const Transform *b, bool camera, double amount)
+{
+    double from[3], to[3], place[3];
+    location(a, camera, from);
+    location(b, camera, to);
+    double turn = 0;
+    for (int i = 0; i < 9; ++i)
+        turn += a->rotation[i] * b->rotation[i];
+    /* The trace of the relative rotation: a cut to another view, a reset car. */
+    if (distance(from, to) > MAX_MOTION || turn < 1.5)
+        return *b;
+
+    Transform r;
+    for (int i = 0; i < 9; ++i)
+        r.rotation[i] = a->rotation[i] + (b->rotation[i] - a->rotation[i]) * amount;
+    double *x = r.rotation, *y = x + 3, *z = x + 6;
+    normalize(x);
+    double along = x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+    for (int i = 0; i < 3; ++i)
+        y[i] -= along * x[i];
+    normalize(y);
+    z[0] = x[1] * y[2] - x[2] * y[1];
+    z[1] = x[2] * y[0] - x[0] * y[2];
+    z[2] = x[0] * y[1] - x[1] * y[0];
+
+    for (int i = 0; i < 3; ++i)
+        place[i] = from[i] + (to[i] - from[i]) * amount;
+    for (int i = 0; i < 3; ++i)
+        r.position[i] = camera ? -(r.rotation[3 * i] * place[0] + r.rotation[3 * i + 1] * place[1] +
+                                   r.rotation[3 * i + 2] * place[2])
+                               : place[i];
+    return r;
+}
+
+void render_pose(Renderer *r, const Scene *previous, const Scene *current, uint64_t time)
+{
+    int count = current->matrix_count;
+    r->cameras = reserve(r->cameras, count, &r->camera_space, sizeof *r->cameras);
+
+    double amount = 1;
+    if (previous && previous->segment_count && current->time > previous->time &&
+        current->time - previous->time < LONGEST_FRAME && time >= current->time)
+        amount = SDL_min((double)(time - current->time) / (double)(current->time - previous->time), 1.0);
+
+    for (int i = 0; i < count; ++i) {
+        const SceneMatrix *m = &current->matrices[i];
+        Transform pose = relative(current, i);
+        bool camera = m->key & 1;
+        if (amount < 1) {
+            double here[3], best = INFINITY;
+            Transform match;
+            location(&pose, camera, here);
+            for (int j = 0; j < previous->matrix_count; ++j) {
+                const SceneMatrix *p = &previous->matrices[j];
+                if (p->key != m->key || (p->parent < 0) != (m->parent < 0))
+                    continue;
+                double there[3];
+                Transform candidate = relative(previous, j);
+                location(&candidate, camera, there);
+                double d = distance(here, there);
+                if (d < best) {
+                    best = d;
+                    match = candidate;
+                }
+            }
+            if (best < INFINITY)
+                pose = blend(&match, &pose, camera, amount);
+        }
+        r->cameras[i] = m->parent >= 0 ? transform_multiply(&r->cameras[m->parent], &pose) : pose;
+    }
+}
+
+/* Drawing */
+
+static unsigned get_texture(Renderer *r, const SceneCapture *c, int index)
+{
+    if (index < 0)
+        return r->white;
+    if (r->textures[index] && r->palettes[index] == r->palette)
+        return r->textures[index];
+    const Texture *t = c->textures[index];
+    size_t size = (size_t)t->width * (size_t)t->height;
+    uint32_t *pixels = SDL_malloc(size * sizeof *pixels);
+    if (!pixels)
+        return r->white;
+    for (size_t i = 0; i < size; ++i)
+        pixels[i] = t->transparent && t->pixels[i] == KEY_COLOR ? 0 : r->colors[t->pixels[i]];
+    bool fresh = !r->textures[index];
+    if (fresh)
+        glGenTextures(1, &r->textures[index]);
+    glBindTexture(GL_TEXTURE_2D, r->textures[index]);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, t->width, t->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    if (fresh) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        if (epoxy_has_gl_extension("GL_EXT_texture_filter_anisotropic"))
+            glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 8);
+    }
+    r->palettes[index] = r->palette;
+    SDL_free(pixels);
+    return r->textures[index];
+}
+
+static void set_palette(Renderer *r, const uint32_t colors[256])
+{
+    if (r->palette && !memcmp(r->colors, colors, sizeof r->colors))
+        return;
+    memcpy(r->colors, colors, sizeof r->colors);
+    r->palette = 14695981039346656037u;
+    for (int i = 0; i < 256; ++i)
+        r->palette = (r->palette ^ colors[i]) * 1099511628211u;
+}
+
+/* The projection has the game's axes: depth, left, up. */
+static struct RenderVertex project(const Transform *view, double x, double y, double z)
+{
+    const double *m = view->rotation, *p = view->position;
+    struct RenderVertex v = { .color = 0xffffffff };
+    v.w = (float)(m[0] * x + m[1] * y + m[2] * z + p[0]);
+    v.x = (float)-(m[3] * x + m[4] * y + m[5] * z + p[1]);
+    v.y = (float)(m[6] * x + m[7] * y + m[8] * z + p[2]);
+    return v;
+}
+
+static void add_triangles(Renderer *r, unsigned texture, const struct RenderVertex *v, int count)
+{
+    int added = 3 * (count - 2);
+    struct RenderBatch *batch = r->batch_count ? &r->batches[r->batch_count - 1] : NULL;
+    if (!batch || batch->texture != texture) {
+        r->batches = reserve(r->batches, r->batch_count + 1, &r->batch_space, sizeof *r->batches);
+        batch = &r->batches[r->batch_count++];
+        *batch = (struct RenderBatch){ r->vertex_count, 0, texture };
+    }
+    r->vertices = reserve(r->vertices, r->vertex_count + added, &r->vertex_space, sizeof *r->vertices);
+    for (int i = 2; i < count; ++i) {
+        r->vertices[r->vertex_count++] = v[0];
+        r->vertices[r->vertex_count++] = v[i - 1];
+        r->vertices[r->vertex_count++] = v[i];
+    }
+    batch->count += added;
+}
+
+/* The game draws polygons with two corners as lines of one pixel. */
+static void add_line(Renderer *r, const SceneSegment *segment, const struct RenderVertex *ends)
+{
+    const struct RenderVertex *a = &ends[0], *b = &ends[1];
+    if (a->w <= 0 || b->w <= 0)
+        return;
+    float dx = (b->x / b->w - a->x / a->w) * (float)segment->width;
+    float dy = (b->y / b->w - a->y / a->w) * (float)segment->height;
+    float length = SDL_sqrtf(dx * dx + dy * dy);
+    if (length <= 0)
+        return;
+    float nx = -dy / length / (float)segment->width, ny = dx / length / (float)segment->height;
+    struct RenderVertex quad[4] = { *a, *b, *b, *a };
+    for (int i = 0; i < 4; ++i) {
+        float side = i < 2 ? quad[i].w : -quad[i].w;
+        quad[i].x += nx * side;
+        quad[i].y += ny * side;
+    }
+    add_triangles(r, r->white, quad, 4);
+}
+
+static void add_item(Renderer *r, const SceneCapture *c, const Scene *scene,
+                     const SceneSegment *segment, const SceneItem *item, const Transform *eye)
+{
+    const SceneVertex *in = &scene->vertices[item->first];
+    const Transform *camera = &r->cameras[item->matrix];
+    int root = item->matrix;
+    while (scene->matrices[root].parent >= 0)
+        root = scene->matrices[root].parent;
+    const Transform *base = &scene->matrices[root].base;
+    if (!eye)
+        eye = base;
+
+    if (item->sprite) {
+        if (item->count < 2 || item->texture < 0)
+            return;
+        double at[3];
+        for (int i = 0; i < 3; ++i)
+            at[i] = camera->rotation[3 * i] * in->x + camera->rotation[3 * i + 1] * in->y +
+                    camera->rotation[3 * i + 2] * in->z + camera->position[i];
+        /* Pictures always face the camera. A negative scale mirrors them. */
+        double scale = in[1].x * SPRITE_SIZE;
+        double left = scale / segment->width / base->rotation[4];
+        double up = SDL_fabs(scale) / segment->height / base->rotation[8];
+        struct RenderVertex quad[4] = {
+            project(eye, at[0], at[1] + left, at[2] + up),
+            project(eye, at[0], at[1] - left, at[2] + up),
+            project(eye, at[0], at[1] - left, at[2] - up),
+            project(eye, at[0], at[1] + left, at[2] - up),
+        };
+        quad[1].u = quad[2].u = quad[2].v = quad[3].v = 1;
+        add_triangles(r, get_texture(r, c, item->texture), quad, 4);
+        return;
+    }
+
+    struct RenderVertex out[64];
+    const Transform view = transform_multiply(eye, camera);
+    const Texture *texture = item->texture >= 0 ? c->textures[item->texture] : NULL;
+    if (item->count < 2 || item->count > (int)SDL_arraysize(out))
+        return;
+    for (int i = 0; i < item->count; ++i) {
+        out[i] = project(&view, in[i].x, in[i].y, in[i].z);
+        if (texture) {
+            out[i].u = (in[i].u + 0.5f) / (float)texture->width;
+            out[i].v = (in[i].v + 0.5f) / (float)texture->height;
+        } else {
+            out[i].color = r->colors[item->color];
+        }
+    }
+    if (item->count == 2)
+        add_line(r, segment, out);
+    else
+        add_triangles(r, get_texture(r, c, item->texture), out, item->count);
+}
+
+void render_segment(Renderer *r, const SceneCapture *c, const Scene *scene,
+                    const SceneSegment *segment, const uint32_t colors[256], const Transform *eye)
+{
+    set_palette(r, colors);
+    glActiveTexture(GL_TEXTURE0);
+    r->vertex_count = r->batch_count = 0;
+    for (int i = 0; i < segment->count; ++i)
+        add_item(r, c, scene, segment, &scene->items[segment->first + i], eye);
+    if (!r->vertex_count)
+        return;
+    glUseProgram(r->program);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glBindVertexArray(r->vertex_array);
+    glBindBuffer(GL_ARRAY_BUFFER, r->vertex_buffer);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)r->vertex_count * sizeof *r->vertices),
+                 r->vertices, GL_STREAM_DRAW);
+    for (int i = 0; i < r->batch_count; ++i) {
+        glBindTexture(GL_TEXTURE_2D, r->batches[i].texture);
+        glDrawArrays(GL_TRIANGLES, r->batches[i].first, r->batches[i].count);
+    }
+}

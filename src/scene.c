@@ -1,0 +1,488 @@
+/* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
+
+#include "scene.h"
+
+#include <math.h>
+#include <stdlib.h>
+
+#include "game.h"
+
+enum { PORT_FLAT = 0xe0, PORT_TEXTURED, PORT_SPRITE, PORT_COLORED_SPRITE, SLOT_COUNT = 4096 };
+
+/* Remembers which copy belongs to a picture in guest memory. */
+struct TextureSlot {
+    uint32_t address, frame;
+    int texture;
+};
+
+/* Each routine draws one primitive described at ESI and returns. */
+static const struct {
+    uint32_t address;
+    uint8_t original[3], replacement[3]; /* out port,al; ret */
+} patches[] = {
+    { GAME_DRAW_FLAT, { 0x55, 0xe8, 0x3c }, { 0xe6, PORT_FLAT, 0xc3 } },
+    { GAME_DRAW_TEXTURED, { 0x55, 0xa1, 0xf4 }, { 0xe6, PORT_TEXTURED, 0xc3 } },
+    { GAME_DRAW_SPRITE, { 0xad, 0x56, 0xe8 }, { 0xe6, PORT_SPRITE, 0xc3 } },
+    { GAME_DRAW_COLORED_SPRITE, { 0xad, 0x56, 0xe8 }, { 0xe6, PORT_COLORED_SPRITE, 0xc3 } },
+};
+
+/* Transforms */
+
+Transform transform_multiply(const Transform *a, const Transform *b)
+{
+    Transform r;
+    for (int i = 0; i < 3; ++i) {
+        const double *row = a->rotation + 3 * i;
+        for (int j = 0; j < 3; ++j)
+            r.rotation[3 * i + j] = row[0] * b->rotation[j] + row[1] * b->rotation[3 + j] +
+                                    row[2] * b->rotation[6 + j];
+        r.position[i] = row[0] * b->position[0] + row[1] * b->position[1] +
+                        row[2] * b->position[2] + a->position[i];
+    }
+    return r;
+}
+
+Transform transform_inverse(const Transform *t)
+{
+    const double *m = t->rotation;
+    Transform r;
+    double c0 = m[4] * m[8] - m[5] * m[7], c1 = m[5] * m[6] - m[3] * m[8],
+           c2 = m[3] * m[7] - m[4] * m[6];
+    double determinant = m[0] * c0 + m[1] * c1 + m[2] * c2;
+    double s = determinant != 0 ? 1 / determinant : 0;
+    r.rotation[0] = c0 * s;
+    r.rotation[1] = (m[2] * m[7] - m[1] * m[8]) * s;
+    r.rotation[2] = (m[1] * m[5] - m[2] * m[4]) * s;
+    r.rotation[3] = c1 * s;
+    r.rotation[4] = (m[0] * m[8] - m[2] * m[6]) * s;
+    r.rotation[5] = (m[2] * m[3] - m[0] * m[5]) * s;
+    r.rotation[6] = c2 * s;
+    r.rotation[7] = (m[1] * m[6] - m[0] * m[7]) * s;
+    r.rotation[8] = (m[0] * m[4] - m[1] * m[3]) * s;
+    for (int i = 0; i < 3; ++i)
+        r.position[i] = -(r.rotation[3 * i] * t->position[0] + r.rotation[3 * i + 1] * t->position[1] +
+                          r.rotation[3 * i + 2] * t->position[2]);
+    return r;
+}
+
+/* Reads 16.16 rotation and integer position. */
+static Transform load_transform(const Machine *m, uint32_t rotation, uint32_t position)
+{
+    Transform t;
+    for (int i = 0; i < 9; ++i)
+        t.rotation[i] = (int32_t)game32(m, rotation + 4 * (uint32_t)i) / 65536.0;
+    for (int i = 0; i < 3; ++i)
+        t.position[i] = position ? (int32_t)game32(m, position + 4 * (uint32_t)i) : 0;
+    return t;
+}
+
+/* Scene storage */
+
+static void *grow(void *data, int count, int *space, size_t size)
+{
+    if (count < *space)
+        return data;
+    int larger = *space ? 2 * *space : 1024;
+    void *grown = SDL_realloc(data, (size_t)larger * size);
+    if (!grown)
+        abort();
+    *space = larger;
+    return grown;
+}
+
+static void add_vertex(Scene *s, float x, float y, float z, float u, float v)
+{
+    s->vertices = grow(s->vertices, s->vertex_count, &s->vertex_space, sizeof *s->vertices);
+    s->vertices[s->vertex_count++] = (SceneVertex){ x, y, z, u, v };
+}
+
+static int add_matrix(Scene *s, SceneMatrix matrix)
+{
+    s->matrices = grow(s->matrices, s->matrix_count, &s->matrix_space, sizeof *s->matrices);
+    s->matrices[s->matrix_count] = matrix;
+    return s->matrix_count++;
+}
+
+static void copy_view(Scene *to, const Scene *from)
+{
+    to->segment_count = from->segment_count;
+    memcpy(to->segments, from->segments, (size_t)from->segment_count * sizeof *to->segments);
+    to->vertex_count = to->matrix_count = to->item_count = 0;
+    for (int i = 0; i < from->vertex_count; ++i) {
+        const SceneVertex *v = &from->vertices[i];
+        add_vertex(to, v->x, v->y, v->z, v->u, v->v);
+    }
+    for (int i = 0; i < from->matrix_count; ++i)
+        add_matrix(to, from->matrices[i]);
+    for (int i = 0; i < from->item_count; ++i) {
+        to->items = grow(to->items, to->item_count, &to->item_space, sizeof *to->items);
+        to->items[to->item_count++] = from->items[i];
+    }
+}
+
+/* Textures */
+
+static uint64_t hash_bytes(const uint8_t *data, size_t size, uint64_t hash)
+{
+    uint64_t word;
+    for (; size >= 8; size -= 8, data += 8) {
+        memcpy(&word, data, 8);
+        hash = (hash ^ word) * 0x9e3779b97f4a7c15u;
+        hash ^= hash >> 29;
+    }
+    for (; size; --size)
+        hash = (hash ^ *data++) * 0x100000001b3u;
+    return hash;
+}
+
+/* Takes ownership of the pixels. */
+static int store_texture(SceneCapture *c, int width, int height, bool transparent, uint8_t *pixels)
+{
+    uint64_t hash = hash_bytes(pixels, (size_t)(width * height), (uint64_t)width << 1 | transparent);
+    for (int i = 0; i < c->texture_count; ++i) {
+        const Texture *t = c->textures[i];
+        if (t->hash == hash && t->width == width && t->height == height) {
+            SDL_free(pixels);
+            return i;
+        }
+    }
+    Texture *t = c->texture_count < MAX_TEXTURES ? SDL_malloc(sizeof *t) : NULL;
+    if (!t) {
+        SDL_free(pixels);
+        return -1;
+    }
+    *t = (Texture){ width, height, transparent, hash, pixels };
+    c->textures[c->texture_count] = t;
+    return c->texture_count++;
+}
+
+static bool readable(uint32_t address, uint64_t size)
+{
+    return address + size <= MEMORY_SIZE;
+}
+
+/* The first level of a mip map: runtime threshold, stride, height, number
+   of levels, average color, then two masks and a pointer per level. */
+static int load_mip(SceneCapture *c, uint32_t address)
+{
+    const Machine *m = c->machine;
+    if (!readable(address, 32))
+        return -1;
+    uint32_t width = load32(m, address + 4), height = load32(m, address + 8);
+    uint32_t pixels = load32(m, address + 28);
+    if (!width || !height || width > 1024 || height > 4096 ||
+        !readable(pixels, (uint64_t)width * height))
+        return -1;
+    uint8_t *copy = SDL_malloc((size_t)width * height);
+    if (!copy)
+        return -1;
+    memcpy(copy, m->memory + pixels, (size_t)width * height);
+    return store_texture(c, (int)width, (int)height, false, copy);
+}
+
+/* Horizontal runs of one color: row, first and last column, color. The
+   runs are sorted by row and the picture's center is at 128, 128. */
+static int load_sprite(SceneCapture *c, uint32_t address, bool colored)
+{
+    const Machine *m = c->machine;
+    if (!readable(address, 12))
+        return -1;
+    int bottom = m->memory[address + 1];
+    uint32_t run = load32(m, address + 8);
+    uint8_t *pixels = SDL_malloc(SPRITE_SIZE * SPRITE_SIZE);
+    if (!pixels)
+        return -1;
+    memset(pixels, KEY_COLOR, SPRITE_SIZE * SPRITE_SIZE);
+    for (int last = 0; readable(run, 4); run += 4) {
+        const uint8_t *r = m->memory + run;
+        if (r[0] < last || r[0] >= bottom)
+            break;
+        last = r[0];
+        uint8_t color = colored ? m->memory[GAME_REMAP + IMAGE_DELTA + r[3]] : r[3];
+        for (int x = r[1]; x <= r[2]; ++x)
+            pixels[r[0] * SPRITE_SIZE + x] = color;
+    }
+    return store_texture(c, SPRITE_SIZE, SPRITE_SIZE, true, pixels);
+}
+
+/* Looks at the picture again once per frame because the game loads others
+   to the same place. Recolored sprites are always looked at. */
+static int find_texture(SceneCapture *c, uint32_t address, bool sprite, bool colored)
+{
+    struct TextureSlot *slot = NULL;
+    if (!colored) {
+        uint32_t at = address * 2654435761u >> 20;
+        for (int i = 0; i < 16; ++i) {
+            slot = &c->slots[(at + (uint32_t)i) % SLOT_COUNT];
+            if (slot->address == address && slot->frame == c->frame)
+                return slot->texture;
+            if (slot->frame != c->frame)
+                break;
+        }
+    }
+    int texture = sprite ? load_sprite(c, address, colored) : load_mip(c, address);
+    if (slot)
+        *slot = (struct TextureSlot){ address, c->frame, texture };
+    return texture;
+}
+
+/* Capturing */
+
+static void open_segment(SceneCapture *c)
+{
+    const Machine *m = c->machine;
+    Scene *s = c->writing;
+    uint32_t view = game32(m, GAME_VIEW);
+    if (c->segment_open && view == c->segment_view)
+        return;
+    if (s->segment_count == MAX_SEGMENTS)
+        return;
+    SceneSegment *segment = &s->segments[s->segment_count++];
+    int left = (int)game32(m, GAME_VIEW_LEFT), top = (int)game32(m, GAME_VIEW_TOP);
+    segment->x = SDL_clamp(left, 0, VGA_WIDTH);
+    segment->y = SDL_clamp(top, 0, VGA_HEIGHT);
+    segment->width = SDL_clamp((int)game32(m, GAME_VIEW_RIGHT) + 1, segment->x, VGA_WIDTH) - segment->x;
+    segment->height = SDL_clamp((int)game32(m, GAME_VIEW_BOTTOM) + 1, segment->y, VGA_HEIGHT) - segment->y;
+    segment->first = s->item_count;
+    segment->count = 0;
+
+    uint32_t buffer = game32(m, GAME_BACK_BUFFER);
+    if (readable(buffer, VGA_PIXELS)) {
+        uint8_t *pixels = m->memory + buffer;
+        memcpy(segment->background, pixels, VGA_PIXELS);
+        for (int y = 0; y < segment->height; ++y)
+            memset(pixels + (segment->y + y) * VGA_WIDTH + segment->x, KEY_COLOR, (size_t)segment->width);
+    }
+    c->segment_open = true;
+    c->segment_view = view;
+}
+
+static int record_matrix(SceneCapture *c, uint32_t record, uint32_t key, int parent)
+{
+    const Machine *m = c->machine;
+    SceneMatrix matrix = {
+        .to_camera = load_transform(m, GAME_MATRIX, GAME_MATRIX_POSITION),
+        .parent = parent,
+        .key = key,
+    };
+    /* The view's own matrix scales the axes. Its other elements shift the center. */
+    uint32_t base = load32(m, game32(m, GAME_VIEW) + 0x20);
+    if (base >= IMAGE_DELTA)
+        matrix.base = load_transform(m, base - IMAGE_DELTA, 0);
+    int index = add_matrix(c->writing, matrix);
+    int slot = 0;
+    while (slot < c->record_count && c->records[slot].record != record)
+        ++slot;
+    if (slot == (int)SDL_arraysize(c->records))
+        slot = 0;
+    else if (slot == c->record_count)
+        ++c->record_count;
+    c->records[slot].record = record;
+    c->records[slot].matrix = index;
+    return index;
+}
+
+static int find_record(const SceneCapture *c, uint32_t record)
+{
+    for (int i = 0; i < c->record_count; ++i)
+        if (c->records[i].record == record)
+            return c->records[i].matrix;
+    return -1;
+}
+
+void scene_push(SceneCapture *c, uint32_t address)
+{
+    const Machine *m = c->machine;
+    if (!c->active)
+        return;
+    uint32_t esp, esi;
+    if (address == GAME_PUSHED) {
+        uint32_t record = game32(m, GAME_MATRIX_RECORD);
+        /* A camera starts over from the view, whose matrix has no entry. */
+        int parent = c->next_key & 1 ? -1 : find_record(c, load32(m, record + 0x40));
+        record_matrix(c, record, c->next_key, parent);
+        return;
+    }
+    uc_reg_read(m->uc, UC_X86_REG_ESP, &esp);
+    uc_reg_read(m->uc, UC_X86_REG_ESI, &esi);
+    uint32_t caller = load32(m, esp);
+    if (address == GAME_PUSH_CAMERA)
+        c->next_key = caller << 1 | 1;
+    else /* The display list operation has pushed its own address. */
+        c->next_key = (caller - IMAGE_DELTA == GAME_OBJECT_RETURN ? load32(m, esp + 4) : caller) << 1;
+}
+
+void scene_view_changed(SceneCapture *c)
+{
+    c->record_count = 0;
+}
+
+static SceneItem *add_item(SceneCapture *c)
+{
+    Scene *s = c->writing;
+    open_segment(c);
+    if (!s->segment_count)
+        return NULL;
+    uint32_t record = game32(c->machine, GAME_MATRIX_RECORD);
+    int matrix = find_record(c, record);
+    if (matrix < 0)
+        matrix = record_matrix(c, record, 1, -1);
+    s->items = grow(s->items, s->item_count, &s->item_space, sizeof *s->items);
+    SceneItem *item = &s->items[s->item_count++];
+    ++s->segments[s->segment_count - 1].count;
+    *item = (SceneItem){ .first = s->vertex_count, .matrix = matrix, .texture = -1 };
+    return item;
+}
+
+static void add_game_vertex(SceneCapture *c, uint32_t address)
+{
+    const Machine *m = c->machine;
+    if (!readable(address, 20))
+        return;
+    add_vertex(c->writing, (float)(int32_t)load32(m, address + 4), (float)(int32_t)load32(m, address + 8),
+               (float)(int32_t)load32(m, address + 12), (int16_t)load16(m, address + 16),
+               (int16_t)load16(m, address + 18));
+}
+
+bool scene_port(SceneCapture *c, unsigned port)
+{
+    if (port < PORT_FLAT || port > PORT_COLORED_SPRITE)
+        return false;
+    const Machine *m = c->machine;
+    uint32_t esi;
+    uc_reg_read(m->uc, UC_X86_REG_ESI, &esi);
+    SceneItem *item = add_item(c);
+    if (!item || !readable(esi, 12))
+        return true;
+    if (port >= PORT_SPRITE) {
+        /* Center, height of a texel in the world, picture. */
+        item->sprite = true;
+        item->texture = find_texture(c, load32(m, esi + 8), true, port == PORT_COLORED_SPRITE);
+        add_game_vertex(c, load32(m, esi));
+        double scale = (int32_t)load32(m, esi + 4) * ((int32_t)game32(m, GAME_VIEW_SCALE) / 65536.0);
+        add_vertex(c->writing, (float)scale, 0, 0, 0, 0);
+    } else {
+        uint32_t count = load32(m, esi) + 1; /* The first vertex is not counted. */
+        if (count > 64 || !readable(esi, 4 * count + 4))
+            return true;
+        for (uint32_t i = 0; i < count; ++i)
+            add_game_vertex(c, load32(m, esi + 4 + 4 * i));
+        if (port == PORT_TEXTURED)
+            item->texture = find_texture(c, game32(m, GAME_TEXTURE), false, false);
+        else
+            item->color = (uint8_t)game32(m, GAME_COLOR);
+    }
+    item->count = c->writing->vertex_count - item->first;
+    return true;
+}
+
+/* Exchange */
+
+static Scene *free_scene(SceneCapture *c)
+{
+    for (size_t i = 0; i < SDL_arraysize(c->scenes); ++i) {
+        Scene *s = &c->scenes[i];
+        if (s != c->writing && s != c->published && s != c->current && s != c->previous)
+            return s;
+    }
+    return NULL;
+}
+
+static bool has_key(const Scene *s, const Scene *view)
+{
+    for (int i = 0; i < view->segment_count; ++i) {
+        const SceneSegment *g = &view->segments[i];
+        for (int y = 0; y < g->height; ++y)
+            if (memchr(s->screen + (g->y + y) * VGA_WIDTH + g->x, KEY_COLOR, (size_t)g->width))
+                return true;
+    }
+    return false;
+}
+
+void scene_publish(SceneCapture *c, const uint8_t *screen, const uint8_t dac[768], uint64_t time,
+                   bool flip)
+{
+    Scene *s = c->writing;
+    /* The next frame is being drawn and shows any change soon. */
+    if (!flip && s->segment_count)
+        return;
+    memcpy(s->screen, screen, VGA_PIXELS);
+    memcpy(s->dac, dac, 768);
+    s->time = time;
+
+    SDL_LockMutex(c->lock);
+    /* The 3D view stays until something has covered it. */
+    const Scene *last = c->published ? c->published : c->current;
+    if (!s->segment_count && last && has_key(s, last)) {
+        copy_view(s, last);
+        s->time = last->time;
+    }
+    c->published = s;
+    c->writing = NULL;
+    c->writing = free_scene(c);
+    SDL_UnlockMutex(c->lock);
+
+    s = c->writing;
+    s->segment_count = s->item_count = s->vertex_count = s->matrix_count = 0;
+    c->segment_open = false;
+    c->record_count = 0;
+    ++c->frame;
+    if (c->wanted != c->active)
+        scene_enable(c, c->wanted);
+}
+
+bool scene_take(SceneCapture *c)
+{
+    SDL_LockMutex(c->lock);
+    bool fresh = c->published != NULL;
+    if (fresh) {
+        /* Screen updates between two flips keep the pair for blending. */
+        if (!c->current || c->published->time != c->current->time)
+            c->previous = c->current;
+        c->current = c->published;
+        c->published = NULL;
+    }
+    SDL_UnlockMutex(c->lock);
+    return fresh;
+}
+
+void scene_enable(SceneCapture *c, bool enable)
+{
+    Machine *m = c->machine;
+    for (size_t i = 0; i < SDL_arraysize(patches); ++i) {
+        uint32_t address = patches[i].address + IMAGE_DELTA;
+        if (memcmp(m->memory + address, enable ? patches[i].original : patches[i].replacement, 3))
+            return;
+    }
+    for (size_t i = 0; i < SDL_arraysize(patches); ++i) {
+        uint32_t address = patches[i].address + IMAGE_DELTA;
+        memcpy(m->memory + address, enable ? patches[i].replacement : patches[i].original, 3);
+        uc_ctl_remove_cache(m->uc, address, address + 3);
+    }
+    c->active = c->wanted = enable;
+}
+
+bool scene_open(SceneCapture *c, Machine *m)
+{
+    c->machine = m;
+    c->lock = SDL_CreateMutex();
+    c->slots = SDL_calloc(SLOT_COUNT, sizeof *c->slots);
+    c->writing = &c->scenes[0];
+    c->frame = 1;
+    return c->lock && c->slots;
+}
+
+void scene_close(SceneCapture *c)
+{
+    for (size_t i = 0; i < SDL_arraysize(c->scenes); ++i) {
+        SDL_free(c->scenes[i].items);
+        SDL_free(c->scenes[i].vertices);
+        SDL_free(c->scenes[i].matrices);
+    }
+    for (int i = 0; i < c->texture_count; ++i) {
+        SDL_free(c->textures[i]->pixels);
+        SDL_free(c->textures[i]);
+    }
+    SDL_free(c->slots);
+    SDL_DestroyMutex(c->lock);
+}

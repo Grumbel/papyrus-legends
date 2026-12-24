@@ -24,10 +24,15 @@ void video_close(Video *video);
 
 /* Converts the 6-bit DAC. */
 void video_palette(Video *video, const uint8_t dac[768]);
-void video_draw(Video *video, const uint8_t *indices);
+/* Clears the window and sets the viewport. */
+void video_begin(Video *video);
+/* Draws indices, leaving out the color key unless it is negative. */
+void video_draw(Video *video, const uint8_t *indices, int key);
+void video_end(Video *video);
 /* The 4:3 area of the window, in window pixels. */
 void video_viewport(const Video *video, int *x, int *y, int *width, int *height);
 
+/* Saves the frame as a BMP file. Call it before video_end. */
 bool video_save(const Video *video, const uint8_t *indices, const char *path);
 /* Compiles and links, or prints the log and returns 0. */
 unsigned video_program(const char *vertex, const char *fragment);

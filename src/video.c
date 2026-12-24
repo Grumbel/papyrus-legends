@@ -20,7 +20,7 @@ static const char fragment_source[] =
     "in vec2 uv;\n"
     "out vec4 color;\n"
     "uniform sampler2D frame;\n"
-    "void main() { color = vec4(texture(frame, uv).rgb, 1.0); }\n";
+    "void main() { color = texture(frame, uv); }\n";
 
 static GLuint compile(GLenum type, const char *source)
 {
@@ -63,7 +63,8 @@ bool video_open(Video *v, bool hidden)
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 4);
     v->window = SDL_CreateWindow("IndyCar Racing", 960, 720,
                                  SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE |
                                  (hidden ? SDL_WINDOW_HIDDEN : 0));
@@ -73,8 +74,7 @@ bool video_open(Video *v, bool hidden)
         SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO, "OpenGL 3.3: %s", SDL_GetError());
         return false;
     }
-    /* Presenting must not hold up the emulated CPU. */
-    SDL_GL_SetSwapInterval(0);
+    SDL_GL_SetSwapInterval(1);
     v->program = video_program(vertex_source, fragment_source);
     if (!v->program)
         return false;
@@ -117,36 +117,55 @@ void video_viewport(const Video *v, int *x, int *y, int *width, int *height)
     *y = (h - *height) / 2;
 }
 
-void video_draw(Video *v, const uint8_t *indices)
+void video_begin(Video *v)
 {
-    if (!v->program)
-        return;
-    static uint32_t pixels[VGA_PIXELS];
-    for (int i = 0; i < VGA_PIXELS; ++i)
-        pixels[i] = v->colors[indices[i]];
     int x, y, width, height;
     video_viewport(v, &x, &y, &width, &height);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glDisable(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
+    glEnable(GL_MULTISAMPLE);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     glViewport(x, y, width, height);
+}
+
+void video_draw(Video *v, const uint8_t *indices, int key)
+{
+    static uint32_t pixels[VGA_PIXELS];
+    for (int i = 0; i < VGA_PIXELS; ++i)
+        pixels[i] = indices[i] == key ? 0 : v->colors[indices[i]];
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(v->program);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, v->texture);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, VGA_WIDTH, VGA_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     glBindVertexArray(v->vertex_array);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+void video_end(Video *v)
+{
     SDL_GL_SwapWindow(v->window);
 }
 
+/* The window's 4:3 area, or the plain frame without OpenGL. */
 bool video_save(const Video *v, const uint8_t *indices, const char *path)
 {
-    SDL_Surface *surface = SDL_CreateSurface(VGA_WIDTH, VGA_HEIGHT, SDL_PIXELFORMAT_ABGR8888);
+    int left = 0, top = 0, width = VGA_WIDTH, height = VGA_HEIGHT;
+    if (v->program)
+        video_viewport(v, &left, &top, &width, &height);
+    SDL_Surface *surface = SDL_CreateSurface(width, height, SDL_PIXELFORMAT_XBGR8888);
     if (!surface)
         return false;
-    for (int y = 0; y < VGA_HEIGHT; ++y) {
+    if (v->program) {
+        glPixelStorei(GL_PACK_ROW_LENGTH, surface->pitch / 4);
+        glReadPixels(left, top, width, height, GL_RGBA, GL_UNSIGNED_BYTE, surface->pixels);
+        glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+        SDL_FlipSurface(surface, SDL_FLIP_VERTICAL);
+    }
+    for (int y = 0; y < VGA_HEIGHT && !v->program; ++y) {
         uint32_t *row = (uint32_t *)((uint8_t *)surface->pixels + y * surface->pitch);
         for (int x = 0; x < VGA_WIDTH; ++x)
             row[x] = v->colors[indices[y * VGA_WIDTH + x]];

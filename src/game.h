@@ -12,6 +12,32 @@ enum {
     GAME_CONTROLS_READ = 0x139da,  /* In it, before the driving aids. */
     GAME_FLIPPED = 0x5c005,        /* End of the copy to the screen. */
 
+    /* Drawing routines, which take a description at ESI. */
+    GAME_DRAW_FLAT = 0x55a94,
+    GAME_DRAW_TEXTURED = 0x57754,
+    GAME_DRAW_SPRITE = 0x3fe44,
+    GAME_DRAW_COLORED_SPRITE = 0x401ad,
+    GAME_SET_VIEW = 0x544d4,
+    GAME_PUSH_CAMERA = 0x54ee3,
+    GAME_PUSH_OBJECT = 0x54f7f,
+    GAME_PUSHED = 0x550da,         /* End of both, the matrix is ready. */
+    GAME_OBJECT_RETURN = 0x4019f,  /* The display list pushes an object. */
+
+    /* Drawing state. */
+    GAME_REMAP = 0x6bc8c,          /* 256 color replacements. */
+    GAME_VIEW_LEFT = 0x9c9ec,      /* Limits of the 3D view in pixels. */
+    GAME_VIEW_TOP = 0x9c9f0,
+    GAME_VIEW_RIGHT = 0x9c9f4,
+    GAME_VIEW_BOTTOM = 0x9c9f8,
+    GAME_VIEW_SCALE = 0x9c9fc,     /* Of sprites, 16.16. */
+    GAME_VIEW = 0x9ca04,           /* Its record. */
+    GAME_MATRIX_RECORD = 0xbc78c,
+    GAME_MATRIX = 0xbc790,         /* Nine 16.16 numbers. */
+    GAME_MATRIX_POSITION = 0xbc7b4,
+    GAME_TEXTURE = 0xbc7f0,
+    GAME_COLOR = 0xbc814,
+    GAME_BACK_BUFFER = 0xbe12c,
+
     /* Control settings: device, then key or direction. */
     GAME_STEER_DEVICE = 0x63348,
     GAME_THROTTLE_DEVICE = 0x63354,
