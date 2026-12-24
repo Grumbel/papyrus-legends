@@ -33,6 +33,24 @@ the game relocates itself.
 | 54290h | Set VGA palette |
 | 542B0h | Set video mode |
 
+## Controls
+
+`132BCh` reads all devices once per physics step and `26B85h` uses the
+result. At `139DAh`, before automatic braking and shifting, throttle is in
+ESI, brake in ECX and reverse in EDI (0 to 400h), and steering at
+`[ESP+10h]` (-400h to 400h). The host adds the gamepad there.
+
+| Address | Contents |
+| --- | --- |
+| 63348h | Seven control settings of three words: device, two keys or directions |
+| 634D4h, 634D8h, 634E0h | Steering, throttle and brake are digital |
+| 773BCh, 773C0h | Shift up and down, -1 with automatic shifting |
+| 773C4h–773D0h | Reverse, brake, throttle and steering for the physics |
+| 64874h | Turbo boost, 1 to 9 |
+| 6B8C0h | Paused |
+| 90EE8h | Speed in tenths of a mile per hour |
+| 3CB19h | Dispatcher of the hotkeys on the track |
+
 ## Unicorn
 
 Unicorn 2.1.4 loses the zero flag when `LOOPE` ends because ECX reached

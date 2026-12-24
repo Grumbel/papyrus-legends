@@ -11,9 +11,11 @@
 #include <SDL3/SDL_main.h>
 
 #include "dos.h"
+#include "game.h"
 #include "input.h"
 #include "le.h"
 #include "machine.h"
+#include "pad.h"
 #include "sound.h"
 #include "video.h"
 
@@ -28,12 +30,13 @@ enum {
     WATCH_LIMIT = 1000,
 };
 
-typedef enum { STEP_KEY_DOWN, STEP_KEY_UP, STEP_SHOT, STEP_DUMP, STEP_QUIT } StepType;
+typedef enum { STEP_KEY_DOWN, STEP_KEY_UP, STEP_SHOT, STEP_DUMP, STEP_AXIS, STEP_BUTTON, STEP_QUIT } StepType;
 
 typedef struct {
     uint64_t time;
     StepType type;
     SDL_Scancode key;
+    int number, value; /* Gamepad axis or button. */
     char path[256];
 } Step;
 
@@ -42,6 +45,11 @@ typedef struct {
     Dos dos;
     Video video;
     Input input;
+    Pad pad;
+    SDL_Joystick *virtual_pad;
+    uint64_t last_controls, last_flip;
+    unsigned flips;
+    bool known;
     Sound *sound;
 
     uint64_t start, now, next_frame;
@@ -66,6 +74,7 @@ typedef struct {
 
     Step steps[MAX_STEPS];
     int step_count, step_next;
+    bool needs_pad;
 } Host;
 
 static uint64_t pit_period(const Host *h)
@@ -303,6 +312,7 @@ static void toggle_fullscreen(Host *h)
 static void handle_event(Host *h, const SDL_Event *event)
 {
     Input *in = &h->input;
+    pad_event(&h->pad, in, event, h->now);
     switch (event->type) {
     case SDL_EVENT_QUIT:
         h->machine.exited = true;
@@ -364,11 +374,30 @@ static void run_steps(Host *h)
                 fclose(file);
             break;
         }
+        case STEP_AXIS:
+            SDL_SetJoystickVirtualAxis(h->virtual_pad, step->number, (Sint16)step->value);
+            break;
+        case STEP_BUTTON:
+            SDL_SetJoystickVirtualButton(h->virtual_pad, step->number, step->value);
+            break;
         case STEP_QUIT:
             h->machine.exited = true;
             break;
         }
     }
+}
+
+/* Pits and menus use the pad differently. */
+static PadMode pad_mode(const Host *h)
+{
+    const Machine *m = &h->machine;
+    if (!h->known)
+        return PAD_MENU;
+    bool driving = h->last_controls && h->now - h->last_controls < 300000000;
+    if (!driving)
+        return h->last_controls && game32(m, GAME_PAUSED) && h->pad.mode != PAD_MENU ? h->pad.mode
+                                                                                   : PAD_MENU;
+    return game32(m, GAME_SPEED) < 20 ? PAD_PIT : PAD_DRIVING;
 }
 
 static void present(Host *h)
@@ -377,7 +406,9 @@ static void present(Host *h)
         video_palette(&h->video, h->dac);
         h->palette_changed = false;
     }
-    memcpy(h->frame, h->machine.memory + 0xa0000, VGA_PIXELS);
+    /* Between flips the screen may hold parts of two frames. */
+    if (!h->last_flip || h->now - h->last_flip > 100000000)
+        memcpy(h->frame, h->machine.memory + 0xa0000, VGA_PIXELS);
     video_draw(&h->video, h->frame);
 }
 
@@ -402,6 +433,8 @@ static void service_devices(Host *h)
         SDL_Event event;
         while (SDL_PollEvent(&event))
             handle_event(h, &event);
+        h->pad.mode = pad_mode(h);
+        pad_update(&h->pad, &h->input, h->now);
         present(h);
         run_steps(h);
     }
@@ -568,6 +601,50 @@ static void work_around_loope(Host *h, uint32_t end)
     uc_hook_add(h->machine.uc, &hook, UC_HOOK_CODE, (void *)on_flag_sync, NULL, address, address);
 }
 
+static void on_controls(uc_engine *uc, uint64_t address, uint32_t size, void *user)
+{
+    (void)uc;
+    (void)size;
+    Host *h = user;
+    if (address == GAME_CONTROLS + IMAGE_DELTA) {
+        pad_controls_begin(&h->machine);
+    } else {
+        h->last_controls = h->now;
+        pad_controls_apply(&h->pad, &h->machine, &h->input);
+    }
+}
+
+static void on_flipped(uc_engine *uc, uint64_t address, uint32_t size, void *user)
+{
+    (void)uc;
+    (void)address;
+    (void)size;
+    Host *h = user;
+    memcpy(h->frame, h->machine.memory + 0xa0000, VGA_PIXELS);
+    h->last_flip = h->now;
+    ++h->flips;
+}
+
+static void add_game_hook(Host *h, uint32_t address, uc_cb_hookcode_t callback)
+{
+    uc_hook hook;
+    address += IMAGE_DELTA;
+    uc_hook_add(h->machine.uc, &hook, UC_HOOK_CODE, (void *)callback, h, address, address);
+}
+
+/* Hooks inside the game itself, which need the release they were made for. */
+static void add_game_hooks(Host *h)
+{
+    h->known = game_known(&h->machine);
+    if (!h->known) {
+        fprintf(stderr, "indycar: this is not version 1.05, so analog gamepad driving is off\n");
+        return;
+    }
+    add_game_hook(h, GAME_CONTROLS, on_controls);
+    add_game_hook(h, GAME_CONTROLS_READ, on_controls);
+    add_game_hook(h, GAME_FLIPPED, on_flipped);
+}
+
 static bool add_hooks(Host *h)
 {
     uc_engine *uc = h->machine.uc;
@@ -580,7 +657,8 @@ static bool add_hooks(Host *h)
 }
 
 /* Each line is "SECONDS key NAME", "down NAME", "up NAME", "shot FILE",
-   "dump FILE" for guest memory, or "quit". A key press lasts 80 ms. */
+   "dump FILE" for guest memory, "axis NAME VALUE" and "button NAME" for a
+   virtual gamepad, or "quit". A key press lasts 80 ms. */
 static bool load_script(Host *h, const char *path)
 {
     FILE *file = fopen(path, "r");
@@ -605,8 +683,19 @@ static bool load_script(Host *h, const char *path)
         Step step = { .time = (uint64_t)(seconds * 1e9) };
         snprintf(step.path, sizeof step.path, "%s", argument);
         step.key = SDL_GetScancodeFromName(argument);
-        bool press = !strcmp(command, "key");
-        if (press || !strcmp(command, "down"))
+        bool press = !strcmp(command, "key") || !strcmp(command, "button");
+        if (!strcmp(command, "axis") || !strcmp(command, "button")) {
+            char name[32] = "";
+            float amount = 1;
+            bool axis = command[0] == 'a';
+            int count = sscanf(argument, "%31s %f", name, &amount);
+            step.type = axis ? STEP_AXIS : STEP_BUTTON;
+            step.value = axis ? (int)(amount * 32767) : 1;
+            step.number = axis ? (int)SDL_GetGamepadAxisFromString(name)
+                               : (int)SDL_GetGamepadButtonFromString(name);
+            ok = count >= 1 && step.number >= 0;
+            h->needs_pad = true;
+        } else if (press || !strcmp(command, "down"))
             step.type = STEP_KEY_DOWN;
         else if (!strcmp(command, "up"))
             step.type = STEP_KEY_UP;
@@ -623,7 +712,9 @@ static bool load_script(Host *h, const char *path)
         h->steps[h->step_count++] = step;
         if (press) {
             step.time += 80000000;
-            step.type = STEP_KEY_UP;
+            step.value = 0;
+            if (step.type == STEP_KEY_DOWN)
+                step.type = STEP_KEY_UP;
             h->steps[h->step_count++] = step;
         }
     }
@@ -760,11 +851,23 @@ int main(int argc, char **argv)
     uc_reg_write(h->machine.uc, UC_X86_REG_ESP, &image.stack);
 
     SDL_SetAppMetadata("IndyCar Racing", "0.1.0", "indycar-racing");
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "indycar: SDL: %s\n", SDL_GetError());
         return 1;
     }
     video_open(&h->video, false);
+    if (h->needs_pad) {
+        SDL_VirtualJoystickDesc desc;
+        SDL_INIT_INTERFACE(&desc);
+        desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        desc.name = "Script";
+        h->virtual_pad = SDL_OpenJoystick(SDL_AttachVirtualJoystick(&desc));
+        /* Trigger axes rest at their minimum. */
+        SDL_SetJoystickVirtualAxis(h->virtual_pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, -32768);
+        SDL_SetJoystickVirtualAxis(h->virtual_pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);
+    }
     if (fullscreen && h->video.window)
         SDL_SetWindowFullscreen(h->video.window, true);
     if (h->video.window)
@@ -774,6 +877,7 @@ int main(int argc, char **argv)
         return 1;
 
     work_around_loope(h, image.end);
+    add_game_hooks(h);
     add_watches(h, getenv("INDY_WATCH"));
     h->countdown = CLOCK_INTERVAL;
     h->pit_control = 0x36;
@@ -781,6 +885,9 @@ int main(int argc, char **argv)
     pit_reload(h, 0);
     bool ok = run(h, image.entry);
 
+    if (h->machine.trace)
+        fprintf(stderr, "%u frames in %.1f s\n", h->flips, (double)h->now / 1e9);
+    pad_close(&h->pad);
     sound_close(h->sound);
     dos_close(&h->dos);
     machine_close(&h->machine);
