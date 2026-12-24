@@ -87,6 +87,7 @@ static void *reserve(void *data, int count, int *space, size_t size)
 enum {
     MAX_MOTION = 1000000,   /* Per frame. A race car moves 130000. */
     LONGEST_FRAME = 150000000,
+    BACKDROP_CAMERA = 1000, /* The backdrop's camera is 200 from its center. */
 };
 
 static Transform relative(const Scene *s, int index)
@@ -287,6 +288,14 @@ static void add_line(Renderer *r, const SceneSegment *segment, const struct Rend
     add_triangles(r, r->white, quad, 4);
 }
 
+/* Sky, ground and horizon are a box around the camera, 20 inches in radius
+   and 2 high. A moving head would leave it, so it has to be infinitely far. */
+static bool is_backdrop(const Transform *camera)
+{
+    const double *p = camera->position;
+    return p[0] * p[0] + p[1] * p[1] + p[2] * p[2] < BACKDROP_CAMERA * BACKDROP_CAMERA;
+}
+
 static void add_item(Renderer *r, const SceneCapture *c, const Scene *scene,
                      const SceneSegment *segment, const SceneItem *item, const Transform *eye)
 {
@@ -296,8 +305,14 @@ static void add_item(Renderer *r, const SceneCapture *c, const Scene *scene,
     while (scene->matrices[root].parent >= 0)
         root = scene->matrices[root].parent;
     const Transform *base = &scene->matrices[root].base;
-    if (!eye)
+    Transform far_eye;
+    if (!eye) {
         eye = base;
+    } else if (is_backdrop(&r->cameras[root])) {
+        far_eye = *eye;
+        SDL_zeroa(far_eye.position);
+        eye = &far_eye;
+    }
 
     if (item->sprite) {
         if (item->count < 2 || item->texture < 0)
@@ -341,16 +356,11 @@ static void add_item(Renderer *r, const SceneCapture *c, const Scene *scene,
         add_triangles(r, get_texture(r, c, item->texture), out, item->count);
 }
 
-void render_segment(Renderer *r, const SceneCapture *c, const Scene *scene,
-                    const SceneSegment *segment, const uint32_t colors[256], const Transform *eye)
+static void flush(Renderer *r)
 {
-    set_palette(r, colors);
-    glActiveTexture(GL_TEXTURE0);
-    r->vertex_count = r->batch_count = 0;
-    for (int i = 0; i < segment->count; ++i)
-        add_item(r, c, scene, segment, &scene->items[segment->first + i], eye);
     if (!r->vertex_count)
         return;
+    glActiveTexture(GL_TEXTURE0);
     glUseProgram(r->program);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
@@ -362,4 +372,32 @@ void render_segment(Renderer *r, const SceneCapture *c, const Scene *scene,
         glBindTexture(GL_TEXTURE_2D, r->batches[i].texture);
         glDrawArrays(GL_TRIANGLES, r->batches[i].first, r->batches[i].count);
     }
+}
+
+void render_segment(Renderer *r, const SceneCapture *c, const Scene *scene,
+                    const SceneSegment *segment, const uint32_t colors[256], const Transform *eye)
+{
+    set_palette(r, colors);
+    glActiveTexture(GL_TEXTURE0);
+    r->vertex_count = r->batch_count = 0;
+    for (int i = 0; i < segment->count; ++i)
+        add_item(r, c, scene, segment, &scene->items[segment->first + i], eye);
+    flush(r);
+}
+
+void render_picture(Renderer *r, unsigned texture, bool bottom_up, double distance, double left,
+                    double top, double right, double bottom, const Transform *eye)
+{
+    struct RenderVertex quad[4] = {
+        project(eye, distance, left, top),
+        project(eye, distance, right, top),
+        project(eye, distance, right, bottom),
+        project(eye, distance, left, bottom),
+    };
+    quad[1].u = quad[2].u = 1;
+    quad[0].v = quad[1].v = bottom_up;
+    quad[2].v = quad[3].v = !bottom_up;
+    r->vertex_count = r->batch_count = 0;
+    add_triangles(r, texture, quad, 4);
+    flush(r);
 }

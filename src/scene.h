@@ -64,6 +64,7 @@ typedef struct {
     uint64_t time;
     uint8_t screen[VGA_PIXELS];
     uint8_t dac[768];
+    bool driver; /* The view from the driver's seat. */
 
     int segment_count, item_count, vertex_count, matrix_count;
     int item_space, vertex_space, matrix_space;

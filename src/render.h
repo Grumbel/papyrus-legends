@@ -36,4 +36,9 @@ void render_pose(Renderer *r, const Scene *previous, const Scene *current, uint6
 void render_segment(Renderer *r, const SceneCapture *c, const Scene *scene,
                     const SceneSegment *segment, const uint32_t colors[256], const Transform *eye);
 
+/* Draws a texture on an upright rectangle in front of the camera. Positions
+   are forward, left and up in the game's units. */
+void render_picture(Renderer *r, unsigned texture, bool bottom_up, double distance, double left,
+                    double top, double right, double bottom, const Transform *eye);
+
 #endif

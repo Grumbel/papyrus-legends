@@ -58,6 +58,67 @@ a frame `1A9D0h` spins until the timer sets 6325Ch. The time it spends
 there, compared to a calibration at startup, controls the automatic
 detail.
 
+## 3D views
+
+Models and tracks are display lists. The interpreter at 3FDACh reads an
+operation and calls its routine from the table at 6BC40h:
+
+| Operation | Routine | Meaning |
+| --- | --- | --- |
+| 1 | 3FDB4h | Flat polygon |
+| 2 | 3FDC8h | Textured polygon |
+| 3 | 3FE44h | Sprite |
+| 4 | 3FE08h | Set the texture |
+| 5 | 3FE34h | Skip if facing away |
+| 6-10 | 3FFB8h, 3FFD0h, 40008h, 4004Ch, 40090h | BSP nodes |
+| 11 | 400BCh | List |
+| 12 | 40134h | Objects in a range of the track |
+| 13 | 400D8h | Choose the detail by distance |
+| 14 | 40144h | Replace colors |
+| 15 | 40188h | Object with its own transform |
+| 16 | 3FDAAh | Jump |
+| 18 | 401ADh | Sprite with replaced colors |
+
+There is no depth buffer: BSP trees and lists put everything in order from
+back to front. The camera's axes are x forward, y left and z up, with about
+500 units per inch. A vertex has 20 bytes: a cache pointer, x, y and z as
+32-bit integers, and u and v as 16-bit integers.
+
+| Address | Data |
+| --- | --- |
+| BC790h | Rotation of the current transform, 3x3 in 16.16 |
+| BC7B4h | Its position |
+| BC78Ch | Its record. +40h points to the parent |
+| BC7C0h | Camera position |
+| 9CA04h | Pointer to the view: x, y (+4), width (+8), height (+Ch), sprite scale (+1Ch), base matrix (+20h) |
+
+Sky, ground and horizon are an octagonal box around the camera, 10000 units
+in radius and 1100 high.
+
+### Drawing with OpenGL
+
+The game's own data stays the source: the interpreter runs as before, but
+the routines that fill polygons (55A94h, 57754h) and draw sprites (3FE44h,
+401ADh) are replaced by an `out` and a return. The host copies the vertices
+with their transform, before clipping and projection, and draws them in the
+same order without a depth buffer. This keeps the game's sorting and works
+for all models and tracks without converting them. Polygons behind the
+camera are captured too, which VR needs.
+
+Pixels that the 3D view would have covered hold palette index 3, which the
+game's pictures do not use. The host puts the 3D view there, below the 2D
+picture. To interpolate, it matches the transforms of two frames by their
+records and shows the motion from the previous to the current one.
+
+### Files
+
+- `.mip`, textures: from byte 4, threshold, stride, height, number of
+  levels and average color, then for each level the masks for u and v and
+  the pointer to its pixels.
+- `.pmp`, sprites: runs of one color as row, first column, last column and
+  color, in a 256x256 space with its center at 128, 128.
+- `.3do`, models: size, names of textures and sprites, display list.
+
 ## Self-modifying code
 
 The texture mappers at 58434h-5BC40h, the polygon edge stepper at 5675Ch

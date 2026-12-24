@@ -9,15 +9,14 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
-#include <epoxy/gl.h>
 
+#include "display.h"
 #include "dos.h"
 #include "game.h"
 #include "input.h"
 #include "le.h"
 #include "machine.h"
 #include "pad.h"
-#include "render.h"
 #include "scene.h"
 #include "sound.h"
 #include "unpatch.h"
@@ -91,14 +90,6 @@ typedef struct {
     int step_count, step_next;
     bool needs_pad;
 } Host;
-
-typedef struct {
-    Host *host;
-    Video video;
-    Renderer renderer;
-    bool has_renderer;
-    unsigned pictures;
-} Display;
 
 static uint64_t pit_period(const Host *h)
 {
@@ -382,7 +373,13 @@ static void run_steps(Host *h)
         switch (step->type) {
         case STEP_KEY_DOWN:
         case STEP_KEY_UP:
-            input_key(&h->input, step->key, step->type == STEP_KEY_DOWN);
+            /* Through the window, which has keys of its own. */
+            bool down = step->type == STEP_KEY_DOWN;
+            SDL_PushEvent(&(SDL_Event){ .key = {
+                .type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP,
+                .scancode = step->key,
+                .down = down,
+            } });
             break;
         case STEP_SHOT:
             save_shot(h, step->path);
@@ -797,9 +794,8 @@ static int emulate(void *user)
 
 /* The main thread */
 
-static void window_event(Display *d, SDL_Event *event)
+static void window_event(Host *h, Display *d, SDL_Event *event)
 {
-    Host *h = d->host;
     switch (event->type) {
     case SDL_EVENT_QUIT:
         SDL_SetAtomicInt(&h->quit, 1);
@@ -811,11 +807,19 @@ static void window_event(Display *d, SDL_Event *event)
                 SDL_SetWindowFullscreen(d->video.window, !fullscreen);
             return;
         }
+        if (event->key.scancode == SDL_SCANCODE_F11 && d->vr) {
+            vr_recenter(d->vr);
+            return;
+        }
         if (event->key.scancode == SDL_SCANCODE_F12) {
             if (!event->key.repeat && d->has_renderer && h->known)
                 h->capture.wanted = !h->capture.wanted;
             return;
         }
+        break;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        if (event->gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE && d->vr)
+            vr_recenter(d->vr);
         break;
     case SDL_EVENT_MOUSE_MOTION: {
         /* The game sees 640x200 positions. */
@@ -835,66 +839,39 @@ static void window_event(Display *d, SDL_Event *event)
     SDL_UnlockMutex(h->lock);
 }
 
-static void draw(Display *d)
+/* Returns the number of pictures. */
+static unsigned show(Host *h, Display *d)
 {
-    Host *h = d->host;
-    Video *v = &d->video;
-    const Scene *scene = h->capture.current;
-    video_palette(v, scene->dac);
-    if (!v->program)
-        return;
-    video_begin(v);
-    if (d->has_renderer && scene->segment_count) {
-        int left, top, width, height;
-        video_viewport(v, &left, &top, &width, &height);
-        render_pose(&d->renderer, h->capture.previous, scene, SDL_GetTicksNS());
-        for (int i = 0; i < scene->segment_count; ++i) {
-            const SceneSegment *segment = &scene->segments[i];
-            video_draw(v, segment->background, KEY_COLOR);
-            int x = left + segment->x * width / VGA_WIDTH;
-            int y = top + (VGA_HEIGHT - segment->y - segment->height) * height / VGA_HEIGHT;
-            glViewport(x, y, segment->width * width / VGA_WIDTH, segment->height * height / VGA_HEIGHT);
-            render_segment(&d->renderer, &h->capture, scene, segment, v->colors, NULL);
-            glViewport(left, top, width, height);
-        }
-        video_draw(v, scene->screen, KEY_COLOR);
-    } else {
-        video_draw(v, scene->screen, -1);
-    }
-}
-
-static void show(Display *d)
-{
-    Host *h = d->host;
+    unsigned pictures = 0;
     while (!SDL_GetAtomicInt(&h->quit)) {
         SDL_Event event;
         while (SDL_PollEvent(&event))
-            window_event(d, &event);
+            window_event(h, d, &event);
         /* Read the wish first, so that the picture is at least as new. */
         SDL_LockMutex(h->lock);
         bool shot = h->shot_wanted;
         SDL_UnlockMutex(h->lock);
         uint64_t start = SDL_GetTicksNS();
-        scene_take(&h->capture);
-        if (h->capture.current) {
-            draw(d);
+        if (display_draw(d, &h->capture)) {
             if (shot) {
-                if (!video_save(&d->video, h->capture.current->screen, h->shot))
+                if (!display_save(d, &h->capture, h->shot))
                     fprintf(stderr, "indycar: %s: %s\n", h->shot, SDL_GetError());
                 SDL_LockMutex(h->lock);
                 h->shot_wanted = false;
                 SDL_SignalCondition(h->shot_saved);
                 SDL_UnlockMutex(h->lock);
             }
-            if (d->video.program)
-                video_end(&d->video);
+            display_end(d);
         }
+        if (d->vr && vr_exit_requested(d->vr))
+            SDL_SetAtomicInt(&h->quit, 1);
         /* Without vertical sync, limit the rate. */
         uint64_t used = SDL_GetTicksNS() - start;
         if (used < 4000000)
             SDL_DelayNS(4000000 - used);
-        ++d->pictures;
+        ++pictures;
     }
+    return pictures;
 }
 
 static void usage(void)
@@ -904,6 +881,8 @@ static void usage(void)
          "  --fullscreen    Start in fullscreen mode.\n"
          "  --mute          Run without sound.\n"
          "  --software      Draw the 3D views like the original. F12 switches.\n"
+         "  --vr            Show the game in a headset through OpenXR.\n"
+         "  --vr-sim        Draw like for a headset, without one.\n"
          "  --script FILE   Press keys and save screenshots at set times.\n"
          "  -h, --help      Show this help and exit.\n\n"
          "Settings are kept in $XDG_CONFIG_HOME/indycar-racing, other files that\n"
@@ -913,15 +892,18 @@ static void usage(void)
 
 int main(int argc, char **argv)
 {
-    enum { OPTION_MUTE = 256, OPTION_SCRIPT, OPTION_FULLSCREEN, OPTION_SOFTWARE };
+    enum { OPTION_MUTE = 256, OPTION_SCRIPT, OPTION_FULLSCREEN, OPTION_SOFTWARE, OPTION_VR, OPTION_VR_SIM };
     static const struct option options[] = {
         { "fullscreen", no_argument, NULL, OPTION_FULLSCREEN },
         { "help", no_argument, NULL, 'h' },
         { "mute", no_argument, NULL, OPTION_MUTE },
         { "script", required_argument, NULL, OPTION_SCRIPT },
         { "software", no_argument, NULL, OPTION_SOFTWARE },
+        { "vr", no_argument, NULL, OPTION_VR },
+        { "vr-sim", no_argument, NULL, OPTION_VR_SIM },
         { 0 },
     };
+    VrMode vr = VR_OFF;
     const char *script = NULL;
     bool software = false, mute = false, fullscreen = false;
     int option;
@@ -930,6 +912,8 @@ int main(int argc, char **argv)
         case 'h': usage(); return 0;
         case OPTION_MUTE: mute = true; break;
         case OPTION_SCRIPT: script = optarg; break;
+        case OPTION_VR: vr = VR_HEADSET; break;
+        case OPTION_VR_SIM: vr = VR_SIMULATED; break;
         case OPTION_SOFTWARE: software = true; break;
         case OPTION_FULLSCREEN: fullscreen = true; break;
         default: return 2;
@@ -1006,12 +990,12 @@ int main(int argc, char **argv)
     }
     static Display display;
     Display *d = &display;
-    d->host = h;
     h->lock = SDL_CreateMutex();
     h->shot_saved = SDL_CreateCondition();
     if (!h->lock || !h->shot_saved || !scene_open(&h->capture, &h->machine))
         return 1;
-    d->has_renderer = video_open(&d->video, false) && render_open(&d->renderer);
+    if (!display_open(d, vr))
+        return 1;
     if (h->needs_pad) {
         SDL_VirtualJoystickDesc desc;
         SDL_INIT_INTERFACE(&desc);
@@ -1044,20 +1028,19 @@ int main(int argc, char **argv)
     SDL_Thread *thread = SDL_CreateThread(emulate, "emulator", h);
     if (!thread)
         return 1;
-    show(d);
+    unsigned pictures = show(h, d);
     int ok = 0;
     SDL_WaitThread(thread, &ok);
 
     if (h->machine.trace)
         fprintf(stderr, "%u frames, %u pictures, %d textures in %.1f s\n", h->flips,
-                d->pictures, h->capture.texture_count, (double)h->now / 1e9);
+                pictures, h->capture.texture_count, (double)h->now / 1e9);
     pad_close(&h->pad);
     sound_close(h->sound);
     dos_close(&h->dos);
     machine_close(&h->machine);
     scene_close(&h->capture);
-    render_close(&d->renderer);
-    video_close(&d->video);
+    display_close(d);
     SDL_Quit();
     free(config);
     free(state);

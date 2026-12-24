@@ -105,6 +105,7 @@ static int add_matrix(Scene *s, SceneMatrix matrix)
 
 static void copy_view(Scene *to, const Scene *from)
 {
+    to->driver = from->driver;
     to->segment_count = from->segment_count;
     memcpy(to->segments, from->segments, (size_t)from->segment_count * sizeof *to->segments);
     to->vertex_count = to->matrix_count = to->item_count = 0;
@@ -306,6 +307,8 @@ void scene_push(SceneCapture *c, uint32_t address)
     uc_reg_read(m->uc, UC_X86_REG_ESP, &esp);
     uc_reg_read(m->uc, UC_X86_REG_ESI, &esi);
     uint32_t caller = load32(m, esp);
+    if (caller == GAME_WHEEL_RETURN + IMAGE_DELTA)
+        c->writing->driver = true;
     if (address == GAME_PUSH_CAMERA)
         c->next_key = caller << 1 | 1;
     else /* The display list operation has pushed its own address. */
@@ -424,6 +427,7 @@ void scene_publish(SceneCapture *c, const uint8_t *screen, const uint8_t dac[768
 
     s = c->writing;
     s->segment_count = s->item_count = s->vertex_count = s->matrix_count = 0;
+    s->driver = false;
     c->segment_open = false;
     c->record_count = 0;
     ++c->frame;

@@ -5,6 +5,8 @@
 | Keyboard | Action |
 | --- | --- |
 | Alt+Enter | Toggle fullscreen. |
+| F11 | Recenter the view in VR. The gamepad's guide button does the same. |
+| F12 | Switch between OpenGL and the original's drawing. |
 
 All other keys go to the game.
 

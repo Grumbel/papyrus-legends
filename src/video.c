@@ -58,16 +58,15 @@ unsigned video_program(const char *vertex, const char *fragment)
     return program;
 }
 
-bool video_open(Video *v, bool hidden)
+bool video_open(Video *v, int samples)
 {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
-    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 4);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, samples > 0);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, samples);
     v->window = SDL_CreateWindow("IndyCar Racing", 960, 720,
-                                 SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE |
-                                 (hidden ? SDL_WINDOW_HIDDEN : 0));
+                                 SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
     if (v->window)
         v->context = SDL_GL_CreateContext(v->window);
     if (!v->context) {
@@ -130,17 +129,23 @@ void video_begin(Video *v)
     glViewport(x, y, width, height);
 }
 
-void video_draw(Video *v, const uint8_t *indices, int key)
+unsigned video_upload(Video *v, const uint8_t *indices, int key)
 {
     static uint32_t pixels[VGA_PIXELS];
     for (int i = 0; i < VGA_PIXELS; ++i)
         pixels[i] = indices[i] == key ? 0 : v->colors[indices[i]];
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    glUseProgram(v->program);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, v->texture);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, VGA_WIDTH, VGA_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    return v->texture;
+}
+
+void video_draw(Video *v, const uint8_t *indices, int key)
+{
+    video_upload(v, indices, key);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glUseProgram(v->program);
     glBindVertexArray(v->vertex_array);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }

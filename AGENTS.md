@@ -15,7 +15,8 @@ docs/REVERSE_ENGINEERING.md the original executable.
 ## Source files
 
 - `main.c`: options, the emulation loop, interrupt controller, timer,
-  VGA ports and scripts.
+  VGA ports and scripts. The emulator has its own thread; the main thread
+  owns the window and OpenGL.
 - `machine.c`: CPU setup, descriptors, memory allocation and DPMI.
 - `le.c`: executable loader.
 - `unpatch.c`: rewrites the game's self-modifying code for speed.
@@ -24,4 +25,9 @@ docs/REVERSE_ENGINEERING.md the original executable.
 - `input.c`: keyboard scan codes.
 - `pad.c`: gamepad driving and button bindings.
 - `game.h`: addresses inside the game.
-- `video.c`: OpenGL presentation.
+- `scene.c`: captures what the game draws in 3D, and hands scenes to the
+  main thread.
+- `render.c`: draws scenes with OpenGL and interpolates motion.
+- `video.c`: the window and the 2D picture.
+- `display.c`: combines 2D and 3D for the window and the headset.
+- `vr.c`: OpenXR, and a simulated headset.

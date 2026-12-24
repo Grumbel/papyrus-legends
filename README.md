@@ -14,6 +14,11 @@ nix run . -- /path/to/IndyCarR/indycar
 nix run . -- --help
 ```
 
+The host draws the 3D views itself with OpenGL 3.3, at the window's
+resolution and with motion between the game's 15 frames per second.
+`--software`, or F12 during play, shows the original's own drawing.
+Menus, the dashboard and sparks keep their 320x200 pixels.
+
 The game directory is never changed. Settings (`CONTROLS.CFG` and
 `CALIB.VAL`) are saved in `$XDG_CONFIG_HOME/indycar-racing`, and all
 other files the game writes, such as replays, seasons and car setups, in
@@ -21,6 +26,16 @@ other files the game writes, such as replays, seasons and car setups, in
 
 The game asks for a word from the manual at the start. The manual is
 `INDYRAC.PDF` on the CD.
+
+## VR
+
+`--vr` shows the game in a headset through OpenXR. Start SteamVR, Monado
+or WiVRn first. From the driver's seat you can look around in all
+directions; everything else, such as menus and replays, is on a screen in
+front of you. F11 or the gamepad's guide button recenters the view.
+
+The game has no model of the car's interior, so the dashboard is a flat
+picture and there is no car behind you.
 
 See [Controls](docs/CONTROLS.md) and the
 [reverse-engineering notes](docs/REVERSE_ENGINEERING.md).
@@ -45,6 +60,10 @@ cat > /tmp/test.script <<'EOF'
 EOF
 SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy nix run . -- --script /tmp/test.script GAME_DIRECTORY
 ```
+
+`--vr-sim` draws for a headset without having one, and the window shows
+the left eye. `INDY_VR_LOOK=YAW,PITCH,RIGHT,UP,BACK` moves that headset, in
+degrees and metres.
 
 `INDY_TRACE=1` logs DOS calls. `INDY_WATCH=ADDRESS,...` logs when
 instructions at the given image addresses run and when memory there is

@@ -21,6 +21,7 @@ enum {
     GAME_PUSH_CAMERA = 0x54ee3,
     GAME_PUSH_OBJECT = 0x54f7f,
     GAME_PUSHED = 0x550da,         /* End of both, the matrix is ready. */
+    GAME_WHEEL_RETURN = 0x38e19,   /* The driver's view pushes a front wheel. */
     GAME_OBJECT_RETURN = 0x4019f,  /* The display list pushes an object. */
 
     /* Drawing state. */
@@ -54,6 +55,7 @@ enum {
     GAME_PAUSED = 0x6b8c0,
     GAME_SPEED = 0x90ee8,          /* Tenths of a mile per hour. */
     GAME_FULL_CONTROL = 0x400,     /* Full lock, throttle or brake. */
+    GAME_UNITS_PER_INCH = 500,
 };
 
 static inline uint32_t game32(const Machine *m, uint32_t address)

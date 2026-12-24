@@ -19,13 +19,16 @@ typedef struct {
 } Video;
 
 /* Without a GL context the program still runs, for unattended tests. */
-bool video_open(Video *video, bool hidden);
+bool video_open(Video *video, int samples);
 void video_close(Video *video);
 
 /* Converts the 6-bit DAC. */
 void video_palette(Video *video, const uint8_t dac[768]);
 /* Clears the window and sets the viewport. */
 void video_begin(Video *video);
+/* Uploads indices with the current palette. The color key becomes
+   transparent unless it is negative. Returns the texture. */
+unsigned video_upload(Video *video, const uint8_t *indices, int key);
 /* Draws indices, leaving out the color key unless it is negative. */
 void video_draw(Video *video, const uint8_t *indices, int key);
 void video_end(Video *video);

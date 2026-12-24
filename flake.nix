@@ -22,10 +22,10 @@
             src = ./src;
             strictDeps = true;
             nativeBuildInputs = [ pkgs.pkg-config ];
-            buildInputs = [ pkgs.sdl3 pkgs.unicorn pkgs.libepoxy ];
+            buildInputs = [ pkgs.sdl3 pkgs.unicorn pkgs.libepoxy pkgs.openxr-loader ];
             buildPhase = ''
               runHook preBuild
-              modules="sdl3 unicorn epoxy"
+              modules="sdl3 unicorn epoxy openxr"
               "$CC" -O2 -std=c17 -Wall -Wextra -I${nuked-opl3} $(pkg-config --cflags $modules) \
                 -o indycar *.c ${nuked-opl3}/opl3.c $(pkg-config --libs $modules) -lm
               runHook postBuild
@@ -34,6 +34,11 @@
               runHook preInstall
               install -Dm755 indycar "$out/bin/indycar"
               runHook postInstall
+            '';
+            # SteamVR needs these libraries. vr.c loads them from the RUNPATH.
+            postFixup = ''
+              patchelf --add-rpath ${pkgs.lib.makeLibraryPath [ pkgs.libuuid pkgs.libglvnd pkgs.vulkan-loader ]} \
+                "$out/bin/indycar"
             '';
             meta.mainProgram = "indycar";
           };
