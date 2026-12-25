@@ -8,7 +8,7 @@
 
 #include <SDL3/SDL.h>
 
-#include "video.h"
+#include "game.h"
 
 typedef struct {
     double x, y, z;
@@ -239,47 +239,102 @@ static void build_tub(Cockpit *c)
 
 /* The panel */
 
-/* Pixels of the picture have a ratio of 5:6. */
-static const double pixel = 0.00149;
 static const Point panel_center = { 0.33, 0, -0.165 };
+
+/* Coordinates in the picture are for 320x200 pixels, also in SVGA. */
+typedef struct {
+    float x, y;
+} Spot;
+
+enum { MAX_CORNERS = 12 };
+
+/* Parts of the picture that become surfaces of their own. */
+typedef struct {
+    double height; /* How far it stands out. */
+    int count;
+    Spot corners[MAX_CORNERS];
+} Part;
+
+typedef struct {
+    PanelArea area;
+    double pixel; /* Width in metres. */
+    Part parts[3];
+} Panel;
+
+static const Panel panels[] = {
+    { /* The wide part, and the narrow one that has the levels of the
+         anti-roll bars and the brakes. */
+        .area = { 68, 120, 184, 80 },
+        .pixel = 0.00149,
+        .parts = {
+            { 0, 7, { { 100, 137 }, { 135, 124.5f }, { 233, 124.5f }, { 246.5f, 131.5f }, { 246.5f, 193 },
+                      { 245, 194.5f }, { 100, 194.5f } } },
+            { 0.005, 8, { { 72.5f, 134 }, { 74.5f, 132.5f }, { 99, 132.5f }, { 101, 134 }, { 98, 197 },
+                          { 97, 198.5f }, { 74, 198.5f }, { 72.5f, 197 } } },
+        },
+    },
+    { /* The display, the gear and the knob for the boost. */
+        .area = { 50, 110, 212, 90 },
+        .pixel = 0.00136,
+        .parts = {
+            { 0, 6, { { 86, 144 }, { 113.5f, 112 }, { 207.5f, 112 }, { 235, 144 }, { 235, 195 }, { 86, 195 } } },
+            { 0.003, 4, { { 237.5f, 163 }, { 260, 163 }, { 260, 199.5f }, { 237.5f, 199.5f } } },
+            { 0.006, 12, { { 83.2f, 180.5f }, { 81.3f, 186.3f }, { 76.2f, 190.6f }, { 69.2f, 192.2f },
+                           { 62.2f, 190.6f }, { 57.1f, 186.3f }, { 55.2f, 180.5f }, { 57.1f, 174.7f },
+                           { 62.2f, 170.4f }, { 69.2f, 168.8f }, { 76.2f, 170.4f }, { 81.3f, 174.7f } } },
+        },
+    },
+    { /* The same in SVGA. */
+        .area = { 50, 110, 212, 90 },
+        .pixel = 0.00136,
+        .parts = {
+            { 0, 6, { { 84.5f, 146.5f }, { 113, 118.5f }, { 207, 118.5f }, { 235.5f, 146.5f }, { 235.5f, 188 },
+                      { 84.5f, 188 } } },
+            { 0.003, 4, { { 237.5f, 160.5f }, { 259.5f, 160.5f }, { 259.5f, 191 }, { 237.5f, 191 } } },
+            { 0.006, 12, { { 82.2f, 177.5f }, { 80.4f, 183 }, { 75.3f, 187 }, { 68.4f, 188.4f },
+                           { 61.5f, 187 }, { 56.4f, 183 }, { 54.6f, 177.5f }, { 56.4f, 172 },
+                           { 61.5f, 168 }, { 68.4f, 166.6f }, { 75.3f, 168 }, { 80.4f, 172 } } },
+        },
+    },
+};
+
+static const Panel *find_panel(int height)
+{
+    return &panels[game->panel + (game->panel && height > VGA_HEIGHT)];
+}
+
+PanelArea cockpit_panel_area(void)
+{
+    return panels[game->panel].area;
+}
 
 /* A position on the panel, moved to the driver by height. It is tilted to
    face the driver. */
-static Point panel_point(double x, double y, double height)
+static Point panel_point(double pixel, Spot at, double height)
 {
     const double tilt = 15 * SDL_PI_D / 180;
     const Point up = { sin(tilt), 0, cos(tilt) }, out = { -cos(tilt), 0, sin(tilt) };
-    Point p = along(along(panel_center, up, (159 - y) * 1.2 * pixel), out, height);
-    p.y -= (x - 159.5) * pixel;
+    Point p = along(along(panel_center, up, (159 - at.y) * 1.2 * pixel), out, height);
+    p.y -= (at.x - 159.5) * pixel;
     return p;
 }
 
-/* The outline in the picture: the wide part, and the narrow one that has
-   the levels of the anti-roll bars and the brakes and stands out a bit. */
-static const float wide_part[][2] = {
-    { 100, 137 }, { 135, 124.5f }, { 233, 124.5f }, { 246.5f, 131.5f }, { 246.5f, 193 }, { 245, 194.5f }, { 100, 194.5f },
-};
-static const float narrow_part[][2] = {
-    { 72.5f, 134 }, { 74.5f, 132.5f }, { 99, 132.5f }, { 101, 134 }, { 98, 197 }, { 97, 198.5f }, { 74, 198.5f }, { 72.5f, 197 },
-};
-
-_Static_assert(3 * (SDL_arraysize(wide_part) + SDL_arraysize(narrow_part) - 4) <=
-                   SDL_arraysize(((Cockpit *)0)->panel), "The panel has too many corners");
-
-static void build_part(Cockpit *c, const float (*outline)[2], int count, double height)
+static void build_part(Cockpit *c, const Panel *panel, const Part *part)
 {
+    int count = part->count;
+    double pixel = panel->pixel;
     for (int i = 0; i < count; ++i) {
-        const float *a = outline[i], *b = outline[(i + 1) % count];
-        quad(c, panel_point(a[0], a[1], height), panel_point(b[0], b[1], height),
-             panel_point(b[0], b[1], -0.03), panel_point(a[0], a[1], -0.03), frame, true);
+        Spot a = part->corners[i], b = part->corners[(i + 1) % count];
+        quad(c, panel_point(pixel, a, part->height), panel_point(pixel, b, part->height),
+             panel_point(pixel, b, -0.03), panel_point(pixel, a, -0.03), frame, true);
     }
     for (int i = 2; i < count; ++i) {
         const int corners[3] = { 0, i - 1, i };
-        for (int k = 0; k < 3; ++k) {
-            const float *a = outline[corners[k]];
-            CockpitVertex v = vertex(panel_point(a[0], a[1], height), 0xffffffff);
-            v.u = (a[0] - PANEL_X) / PANEL_WIDTH;
-            v.v = (a[1] - PANEL_Y) / PANEL_HEIGHT;
+        for (int k = 0; k < 3 && c->panel_count < (int)SDL_arraysize(c->panel); ++k) {
+            Spot at = part->corners[corners[k]];
+            CockpitVertex v = vertex(panel_point(pixel, at, part->height), 0xffffffff);
+            v.u = (at.x - panel->area.x) / panel->area.width;
+            v.v = (at.y - panel->area.y) / panel->area.height;
             c->panel[c->panel_count++] = v;
         }
     }
@@ -434,33 +489,55 @@ static int brightness(uint32_t color)
     return (int)(color & 0xff) + (int)(color >> 8 & 0xff) + (int)(color >> 16 & 0xff);
 }
 
-void cockpit_update(Cockpit *c, const uint8_t *screen, const uint32_t colors[256])
+static int spot_brightness(const Picture *screen, const uint32_t colors[256], double x, double y)
 {
-    /* The levels of the front and rear anti-roll bar and the brake bias are
-       columns of eight lights, one of which is on. */
+    int column = (int)(x * screen->width / VGA_WIDTH), row = (int)(y * screen->height / VGA_HEIGHT);
+    return brightness(colors[screen->pixels[row * screen->width + column]]);
+}
+
+/* The levels of the front and rear anti-roll bar and the brake bias. */
+static void read_levels(const Picture *screen, const uint32_t colors[256], int levers[3])
+{
+    /* Columns of eight lights, one of which is on. */
     static const int columns[3] = { 78, 84, 91 };
-    int levers[3];
+    /* Or bars of eight parts, in VGA and SVGA. */
+    static const double rows[2][3] = { { 136.5, 142.5, 148.5 }, { 140.3, 143.2, 146.1 } };
     for (int i = 0; i < 3; ++i) {
-        int best = -1;
+        int best = -1, dark = 0;
         levers[i] = 3;
         for (int k = 0; k < 8; ++k) {
-            int level = brightness(colors[screen[(144 + 3 * k) * VGA_WIDTH + columns[i]]]);
+            if (game->panel) {
+                double y = rows[screen->height > VGA_HEIGHT][i];
+                dark += spot_brightness(screen, colors, 198 + 2 * k, y) < 200;
+                continue;
+            }
+            int level = spot_brightness(screen, colors, columns[i], 144 + 3 * k);
             if (level > best) {
                 best = level;
                 levers[i] = k;
             }
         }
+        if (game->panel)
+            levers[i] = SDL_clamp(8 - dark, 0, 7);
     }
+}
+
+void cockpit_update(Cockpit *c, const Picture *screen, const uint32_t colors[256])
+{
+    int levers[3], height = screen->height;
+    read_levels(screen, colors, levers);
     /* The picture's gear lever is upright or leans to this place. */
-    int shifting = brightness(colors[screen[163 * VGA_WIDTH + 250]]) < 150;
-    if (c->solid && shifting == c->shifting && !memcmp(levers, c->levers, sizeof levers))
+    int shifting = !game->panel && spot_brightness(screen, colors, 250, 163) < 150;
+    if (c->solid && shifting == c->shifting && height == c->height && !memcmp(levers, c->levers, sizeof levers))
         return;
     memcpy(c->levers, levers, sizeof levers);
     c->shifting = shifting;
+    c->height = height;
     c->solid_count = c->panel_count = 0;
     build_tub(c);
-    build_part(c, wide_part, SDL_arraysize(wide_part), 0);
-    build_part(c, narrow_part, SDL_arraysize(narrow_part), 0.005);
+    const Panel *panel = find_panel(height);
+    for (int i = 0; i < (int)SDL_arraysize(panel->parts) && panel->parts[i].count; ++i)
+        build_part(c, panel, &panel->parts[i]);
     build_levers(c);
     build_mirror(c, 0);
     build_mirror(c, 1);

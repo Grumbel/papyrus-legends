@@ -75,21 +75,21 @@ static bool open_cockpit(Display *d)
     return ok;
 }
 
-bool display_open(Display *d, VrMode vr, const Settings *settings)
+bool display_open(Display *d, const char *title, VrMode vr, const Settings *settings)
 {
     d->settings = settings;
     if (vr == VR_HEADSET)
         vr_preload();
     /* The eyes are smoothed on their own and cannot be copied to a
        multisampled window. */
-    d->has_renderer = video_open(&d->video, vr == VR_OFF ? SAMPLES : 0) && render_open(&d->renderer);
+    d->has_renderer = video_open(&d->video, title, vr == VR_OFF ? SAMPLES : 0) && render_open(&d->renderer);
     if (vr == VR_OFF)
         return true;
     if (!d->has_renderer || !open_screen(d) || !open_cockpit(d)) {
         SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "VR needs OpenGL 3.3");
         return false;
     }
-    d->vr = vr_open("IndyCar Racing", vr == VR_SIMULATED);
+    d->vr = vr_open(title, vr == VR_SIMULATED);
     if (!d->vr)
         return false;
     SDL_Log("VR: %s", vr_description(d->vr));
@@ -113,20 +113,21 @@ static void draw_flat(Display *d, const SceneCapture *c, int left, int top, int 
     Video *v = &d->video;
     const Scene *scene = c->current;
     glViewport(left, top, width, height);
+    int across = scene->screen.width, down = scene->screen.height;
     if (!d->has_renderer || !scene->segment_count) {
-        video_draw(v, scene->screen, -1);
+        video_draw(v, &scene->screen, -1);
         return;
     }
     for (int i = 0; i < scene->segment_count; ++i) {
         const SceneSegment *segment = &scene->segments[i];
-        video_draw(v, segment->background, KEY_COLOR);
-        glViewport(left + segment->x * width / VGA_WIDTH,
-                   top + (VGA_HEIGHT - segment->y - segment->height) * height / VGA_HEIGHT,
-                   segment->width * width / VGA_WIDTH, segment->height * height / VGA_HEIGHT);
+        video_draw(v, &segment->background, KEY_COLOR);
+        glViewport(left + segment->x * width / across,
+                   top + (down - segment->y - segment->height) * height / down,
+                   segment->width * width / across, segment->height * height / down);
         render_segment(&d->renderer, c, scene, segment, v->colors, NULL);
         glViewport(left, top, width, height);
     }
-    video_draw(v, scene->screen, KEY_COLOR);
+    video_draw(v, &scene->screen, KEY_COLOR);
 }
 
 /* Seat positions in the game's axes and units to clip space: depth, left, up. */
@@ -155,7 +156,7 @@ static Transform eye_transform(const VrEye *e)
 }
 
 /* The dashboard and text in the direction where the game's view has them. */
-static void draw_picture(Display *d, const Scene *scene, const uint8_t *screen, double metres,
+static void draw_picture(Display *d, const Scene *scene, const Picture *screen, double metres,
                          const Transform *eye)
 {
     const SceneSegment *segment = &scene->segments[0];
@@ -167,9 +168,9 @@ static void draw_picture(Display *d, const Scene *scene, const uint8_t *screen, 
     const double *zoom = scene->matrices[root].base.rotation;
     double distance = metres * units_per_metre;
     double x0 = -2.0 * segment->x / segment->width - 1;
-    double x1 = x0 + 2.0 * VGA_WIDTH / segment->width;
+    double x1 = x0 + 2.0 * screen->width / segment->width;
     double y0 = 1 + 2.0 * segment->y / segment->height;
-    double y1 = y0 - 2.0 * VGA_HEIGHT / segment->height;
+    double y1 = y0 - 2.0 * screen->height / segment->height;
     unsigned texture = video_upload(&d->video, screen, KEY_COLOR);
     render_picture(&d->renderer, texture, false, distance,
                    -(x0 * zoom[0] + zoom[3]) * distance / zoom[4],
@@ -181,49 +182,58 @@ static void draw_picture(Display *d, const Scene *scene, const uint8_t *screen, 
 /* The part above the dashboard: text, messages and sparks. */
 static void draw_text(Display *d, const Scene *scene, const Transform *eye)
 {
-    static uint8_t picture[VGA_PIXELS];
-    memset(picture, KEY_COLOR, sizeof picture);
-    for (int i = 0; i < TEXT_HEIGHT * VGA_WIDTH; ++i) {
+    static Picture picture;
+    const Picture *screen = &scene->screen;
+    int width = screen->width, last = game->text_height * screen->height / VGA_HEIGHT * width;
+    picture.width = width;
+    picture.height = screen->height;
+    memset(picture.pixels, KEY_COLOR, (size_t)(width * screen->height));
+    for (int i = 0; i < last; ++i) {
         /* The edge of the windscreen is a line of one pixel. */
-        bool line = i >= (TEXT_HEIGHT - 12) * VGA_WIDTH && (scene->screen[i - VGA_WIDTH] == KEY_COLOR ||
-                                                        scene->screen[i + VGA_WIDTH] == KEY_COLOR);
+        bool line = i >= last - 12 * width && (screen->pixels[i - width] == KEY_COLOR ||
+                                               screen->pixels[i + width] == KEY_COLOR);
         if (!line)
-            picture[i] = scene->screen[i];
+            picture.pixels[i] = screen->pixels[i];
     }
-    draw_picture(d, scene, picture, d->settings->vr_text / 100.0, eye);
+    draw_picture(d, scene, &picture, d->settings->vr_text / 100.0, eye);
 }
 
 static void prepare_cockpit(Display *d, const Scene *scene)
 {
-    static uint32_t pixels[PANEL_WIDTH * PANEL_SCALE * PANEL_HEIGHT * PANEL_SCALE];
+    static uint32_t pixels[PANEL_PIXELS * PANEL_SCALE * PANEL_SCALE / 4];
     const uint32_t *colors = d->video.colors;
     uint32_t brightest = 0;
     for (int i = 0; i < 256; ++i)
         for (int k = 0; k < 24; k += 8)
             brightest = SDL_max(brightest, colors[i] >> k & 0xff);
     d->light = brightest / 255.0;
-    cockpit_update(&d->cockpit, scene->screen, colors);
+    cockpit_update(&d->cockpit, &scene->screen, colors);
 
-    bool changed = false;
-    for (int y = 0; y < PANEL_HEIGHT; ++y) {
-        const uint8_t *row = scene->screen + (PANEL_Y + y) * VGA_WIDTH + PANEL_X;
-        for (int x = 0; x < PANEL_WIDTH; ++x) {
+    /* Pixels of the picture, which is 320x200 or 640x480. */
+    const Picture *screen = &scene->screen;
+    PanelArea area = cockpit_panel_area();
+    int left = area.x * screen->width / VGA_WIDTH, width = area.width * screen->width / VGA_WIDTH;
+    int top = area.y * screen->height / VGA_HEIGHT, height = area.height * screen->height / VGA_HEIGHT;
+    bool changed = width != d->panel_width;
+    d->panel_width = width;
+    for (int y = 0; y < height; ++y) {
+        const uint8_t *row = screen->pixels + (top + y) * screen->width + left;
+        for (int x = 0; x < width; ++x) {
             uint32_t color = colors[row[x]];
-            changed |= d->panel[y * PANEL_WIDTH + x] != color;
-            d->panel[y * PANEL_WIDTH + x] = color;
+            changed |= d->panel[y * width + x] != color;
+            d->panel[y * width + x] = color;
         }
     }
     if (!changed)
         return;
     /* Larger, so that filtering keeps the edges of pixels. */
-    for (int y = 0; y < PANEL_HEIGHT * PANEL_SCALE; ++y)
-        for (int x = 0; x < PANEL_WIDTH * PANEL_SCALE; ++x)
-            pixels[y * PANEL_WIDTH * PANEL_SCALE + x] =
-                d->panel[y / PANEL_SCALE * PANEL_WIDTH + x / PANEL_SCALE];
+    int zoom = screen->width > VGA_WIDTH ? PANEL_SCALE / 2 : PANEL_SCALE;
+    for (int y = 0; y < height * zoom; ++y)
+        for (int x = 0; x < width * zoom; ++x)
+            pixels[y * width * zoom + x] = d->panel[y / zoom * width + x / zoom];
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, d->panel_texture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, PANEL_WIDTH * PANEL_SCALE, PANEL_HEIGHT * PANEL_SCALE, 0,
-                 GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width * zoom, height * zoom, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     glGenerateMipmap(GL_TEXTURE_2D);
 }
 
@@ -334,7 +344,7 @@ static void draw_eyes(Display *d, const SceneCapture *c, const VrEye eyes[2], bo
                 draw_cockpit(d, &eye);
                 draw_text(d, scene, &eye);
             } else {
-                draw_picture(d, scene, scene->screen, cockpit_distance, &eye);
+                draw_picture(d, scene, &scene->screen, cockpit_distance, &eye);
             }
         } else {
             double half = screen_width / 2 * units_per_metre, distance = screen_distance * units_per_metre;
@@ -392,7 +402,7 @@ bool display_draw(Display *d, SceneCapture *c, Menu *menu)
 void display_picture(Display *d, const SceneCapture *c,
                      uint32_t pixels[STATE_PICTURE_WIDTH * STATE_PICTURE_HEIGHT])
 {
-    SDL_Surface *surface = video_read(&d->video, c->current->screen);
+    SDL_Surface *surface = video_read(&d->video, &c->current->screen);
     memset(pixels, 0, STATE_PICTURE_WIDTH * STATE_PICTURE_HEIGHT * sizeof *pixels);
     for (int i = 0; surface && i < STATE_PICTURE_WIDTH * STATE_PICTURE_HEIGHT; ++i) {
         /* The average of the area. */
@@ -414,7 +424,7 @@ void display_picture(Display *d, const SceneCapture *c,
 
 bool display_save(Display *d, const SceneCapture *c, const char *path)
 {
-    return video_save(&d->video, c->current->screen, path);
+    return video_save(&d->video, &c->current->screen, path);
 }
 
 void display_end(Display *d)

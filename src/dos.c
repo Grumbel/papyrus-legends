@@ -39,7 +39,7 @@ bool dos_make_directories(char *path)
     return mkdir(path, 0700) == 0 || errno == EEXIST;
 }
 
-char *dos_user_directory(const char *variable, const char *fallback)
+char *dos_user_directory(const char *variable, const char *fallback, const char *name)
 {
     const char *base = getenv(variable);
     if (base && *base == '/') {
@@ -52,7 +52,7 @@ char *dos_user_directory(const char *variable, const char *fallback)
         }
     }
     char *path;
-    if (asprintf(&path, "%s%s/indycar-racing", base, fallback) < 0)
+    if (asprintf(&path, "%s%s/%s", base, fallback, name) < 0)
         return NULL;
     if (!dos_make_directories(path)) {
         fprintf(stderr, "indycar: %s: %s\n", path, strerror(errno));
@@ -175,7 +175,8 @@ static bool resolve(const char *root, const char *path, char out[PATH_MAX])
 
 static const char *user_root(const Dos *dos, const char *path)
 {
-    if (!strcasecmp(path, "controls.cfg") || !strcasecmp(path, "calib.val"))
+    if (!strcasecmp(path, "controls.cfg") || !strcasecmp(path, "calib.val") ||
+        !strcasecmp(path, "gameopts.cfg"))
         return dos->config;
     return dos->state;
 }

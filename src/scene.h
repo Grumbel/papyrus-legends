@@ -70,12 +70,12 @@ typedef struct {
 typedef struct {
     int x, y, width, height;
     int first, count; /* Items. */
-    uint8_t background[VGA_PIXELS];
+    Picture background;
 } SceneSegment;
 
 typedef struct {
     uint64_t time;
-    uint8_t screen[VGA_PIXELS];
+    Picture screen;
     uint8_t dac[768];
     bool driver; /* The view from the driver's seat. */
 
@@ -109,6 +109,7 @@ typedef struct {
     int texture_count;
     struct TextureSlot *slots;
     uint32_t frame;
+    int width, height; /* Of the last picture and the back buffer. */
 
     /* The matrix that each of the game's matrix records holds. */
     struct {
@@ -131,12 +132,15 @@ void scene_enable(SceneCapture *c, bool enable);
 void scene_reload(SceneCapture *c);
 /* Returns whether the port belongs to the patches. */
 bool scene_port(SceneCapture *c, unsigned port);
-/* Call at the start of GAME_PUSH_CAMERA and GAME_PUSH_OBJECT and at GAME_PUSHED. */
+/* Call at the start of GAME_PUSH_CAMERA and GAME_PUSH_OBJECT and at GAME_PUSHED,
+   with the runtime address. */
 void scene_push(SceneCapture *c, uint32_t address);
+/* Call at GAME_WHEELS_CHOSEN. */
+void scene_driver(SceneCapture *c);
 void scene_view_changed(SceneCapture *c);
 /* The screen is complete, or was changed without a flip. */
-void scene_publish(SceneCapture *c, const uint8_t *screen, const uint8_t dac[768], uint64_t time,
-                   bool flip);
+void scene_publish(SceneCapture *c, int width, int height, const uint8_t *screen,
+                   const uint8_t dac[768], uint64_t time, bool flip);
 
 /* For car.c. These return the index of the new entry. */
 int scene_add_matrix(SceneCapture *c, const SceneMatrix *matrix);

@@ -26,12 +26,13 @@ typedef struct {
     Cockpit cockpit;
     double light; /* Dark while the game fades. */
     unsigned panel_texture, mirror_textures[2], mirror_buffers[2];
-    uint32_t panel[PANEL_WIDTH * PANEL_HEIGHT]; /* What the texture shows. */
+    uint32_t panel[PANEL_PIXELS]; /* What the texture shows. */
+    int panel_width;
 } Display;
 
 /* Without OpenGL the program still runs. Fails if VR was asked for and is
    not available. */
-bool display_open(Display *d, VrMode vr, const Settings *settings);
+bool display_open(Display *d, const char *title, VrMode vr, const Settings *settings);
 void display_close(Display *d);
 
 /* Waits for the headset, if there is one, takes the newest scene and draws

@@ -6,6 +6,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "video.h"
+
 /* The inside of the player's car, which the game only has as a flat
    picture. Positions are in metres from the driver's eye: x forward, y
    left, z up. The car's own model gives the size of the opening. */
@@ -16,20 +18,25 @@ typedef struct {
     uint32_t color; /* 0xAABBGGRR */
 } CockpitVertex;
 
-/* The panel's part of the 320x200 picture. */
-enum { PANEL_X = 68, PANEL_Y = 120, PANEL_WIDTH = 184, PANEL_HEIGHT = 80 };
-/* The picture has text for the driver above this line. */
-enum { TEXT_HEIGHT = 117 };
-enum { MIRROR_CORNERS = 24 };
+/* The dashboard's part of the picture, in units of 1/320 of its width and
+   1/200 of its height. */
+typedef struct {
+    int x, y, width, height;
+} PanelArea;
+
+enum {
+    PANEL_PIXELS = 640 * 240, /* Large enough for all. */
+    MIRROR_CORNERS = 24,
+};
 
 typedef struct {
     /* Triangles with flat colors. */
     CockpitVertex *solid;
     int solid_count, solid_space;
     /* And with the picture of the panel. */
-    CockpitVertex panel[48];
+    CockpitVertex panel[96];
     int panel_count;
-    int levers[3], shifting; /* What the solid part was made for. */
+    int levers[3], shifting, height; /* What this was made for. */
 } Cockpit;
 
 /* A mirror's glass: center, unit vectors to its left, up and out of the
@@ -39,8 +46,9 @@ typedef struct {
     double half_width, half_height;
 } Mirror;
 
+PanelArea cockpit_panel_area(void);
 /* Moves the levers to where the picture has them. */
-void cockpit_update(Cockpit *c, const uint8_t *screen, const uint32_t colors[256]);
+void cockpit_update(Cockpit *c, const Picture *screen, const uint32_t colors[256]);
 void cockpit_close(Cockpit *c);
 /* 0 is on the left. */
 Mirror cockpit_mirror(int side);

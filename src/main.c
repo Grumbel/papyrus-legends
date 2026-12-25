@@ -22,6 +22,7 @@
 #include "settings.h"
 #include "sound.h"
 #include "state.h"
+#include "svga.h"
 #include "unpatch.h"
 #include "video.h"
 
@@ -82,6 +83,7 @@ typedef struct {
 
     uint8_t dac[768];
     unsigned dac_write, dac_read;
+    Svga svga;
     SceneCapture capture;
 
     /* From the main thread to the emulator. */
@@ -117,8 +119,13 @@ static uint64_t pit_period(const Host *h)
 
 /* Interrupts */
 
-static bool real_mode_interrupt(int vector, Registers *r)
+static bool real_mode_interrupt(void *user, int vector, Registers *r)
 {
+    Host *h = user;
+    if (vector == 0x10 && (r->eax >> 8 & 0xff) == 0x4f) {
+        svga_interrupt(&h->svga, &h->machine, r);
+        return true;
+    }
     if (vector == 0x21 && (r->eax >> 8 & 0xff) == 0x48) {
         /* The memory manager asks how much conventional memory is left. */
         r->flags = CARRY;
@@ -187,7 +194,10 @@ static void on_interrupt(uc_engine *uc, uint32_t vector, void *user)
         return;
     }
     case 0x10:
-        if (!(r.eax >> 8 & 0xff)) {
+        if ((r.eax >> 8 & 0xff) == 0x4f) {
+            svga_interrupt(&h->svga, m, &r);
+        } else if (!(r.eax >> 8 & 0xff)) {
+            svga_leave(&h->svga);
             m->memory[0x449] = (uint8_t)r.eax;
             if (!(r.eax & 0x80))
                 memset(m->memory + 0xa0000, 0, 65536);
@@ -209,8 +219,10 @@ static void on_interrupt(uc_engine *uc, uint32_t vector, void *user)
         if (m->exited)
             uc_emu_stop(uc);
         break;
+    case 0x2f: /* No Windows and no other resident program answers. */
+        break;
     case 0x31:
-        dpmi_interrupt(m, &r, real_mode_interrupt);
+        dpmi_interrupt(m, &r, real_mode_interrupt, h);
         break;
     case 0x33:
         mouse_interrupt(h, &r);
@@ -439,9 +451,20 @@ static PadMode pad_mode(const Host *h)
         return PAD_MENU;
     bool driving = h->last_controls && h->now - h->last_controls < 300000000;
     if (!driving)
-        return h->last_controls && game32(m, GAME_PAUSED) && h->pad.mode != PAD_MENU ? h->pad.mode
+        return h->last_controls && game_paused(m) && h->pad.mode != PAD_MENU ? h->pad.mode
                                                                                    : PAD_MENU;
-    return game32(m, GAME_SPEED) < 20 ? PAD_PIT : PAD_DRIVING;
+    return game_speed(m) < 20 ? PAD_PIT : PAD_DRIVING;
+}
+
+static void publish(Host *h, bool flip)
+{
+    const uint8_t *screen = h->machine.memory + 0xa0000;
+    uint64_t now = SDL_GetTicksNS();
+    if (h->svga.active)
+        scene_publish(&h->capture, SVGA_WIDTH, SVGA_HEIGHT, svga_screen(&h->svga, &h->machine), h->dac,
+                      now, flip);
+    else
+        scene_publish(&h->capture, VGA_WIDTH, VGA_HEIGHT, screen, h->dac, now, flip);
 }
 
 static void service_devices(Host *h)
@@ -469,7 +492,7 @@ static void service_devices(Host *h)
         pad_update(&h->pad, &h->input, h->now);
         /* Between flips the screen may hold parts of two frames. */
         if (!h->last_flip || h->now - h->last_flip > 100000000)
-            scene_publish(&h->capture, h->machine.memory + 0xa0000, h->dac, SDL_GetTicksNS(), false);
+            publish(h, false);
         run_steps(h);
     }
     /* Pause for the menu after a flip, when no frame is half drawn. */
@@ -536,7 +559,10 @@ static void enter_irq(Host *h, int irq, uint32_t *eip)
     flags &= ~(uint32_t)INTERRUPT_FLAG;
     uc_reg_write(m->uc, UC_X86_REG_ESP, &esp);
     uc_reg_write(m->uc, UC_X86_REG_EFLAGS, &flags);
-    *eip = m->vectors[8 + irq].offset;
+    const Vector *vector = &m->vectors[8 + irq];
+    if (vector->selector != cs)
+        uc_reg_write(m->uc, UC_X86_REG_CS, &vector->selector);
+    *eip = vector->offset;
     h->irq_pending &= (uint8_t)~(1u << irq);
     h->irq_service |= (uint8_t)(1u << irq);
 }
@@ -550,6 +576,7 @@ static bool host_state(Host *h, State *s, uint32_t *eip)
         return false;
     machine_state(&h->machine, s);
     sound_state(h->sound, s);
+    svga_state(&h->svga, s);
     STATE_IO(s, *eip);
     STATE_IO(s, h->input);
     STATE_IO(s, h->now);
@@ -573,7 +600,7 @@ static bool host_state(Host *h, State *s, uint32_t *eip)
         scene_reload(&h->capture);
         h->last_flip = h->now;
         /* A paused game draws nothing, so its 3D view would be missing. */
-        if (h->known && game32(&h->machine, GAME_PAUSED)) {
+        if (h->known && game_paused(&h->machine)) {
             input_key(&h->input, SDL_SCANCODE_P, true);
             input_key(&h->input, SDL_SCANCODE_P, false);
         }
@@ -641,9 +668,14 @@ static bool run(Host *h, uint32_t entry)
                     eip - IMAGE_DELTA, uc_strerror(error));
             return false;
         }
-        eip = h->block_address;
-        if (!h->stopping)
+        if (h->stopping) {
+            /* Hooks get linear addresses, but sound drivers have segments of their own. */
+            uint16_t cs;
+            uc_reg_read(m->uc, UC_X86_REG_CS, &cs);
+            eip = h->block_address - selector_base(m, cs);
+        } else {
             uc_reg_read(m->uc, UC_X86_REG_EIP, &eip);
+        }
         if (m->exited && m->trace)
             fprintf(stderr, "stopped at image %08x, irq pending %02x service %02x mask %02x\n",
                     eip - IMAGE_DELTA, h->irq_pending, h->irq_service, h->irq_mask);
@@ -716,15 +748,16 @@ static void on_flag_sync(uc_engine *uc, uint64_t address, uint32_t size, void *u
    rounds. Any code hook on the instruction stores the flags first. */
 static void work_around_loope(Host *h, uint32_t end)
 {
-    static const uint8_t code[] = {
+    static const uint8_t start[] = {
+        0x22, 0xc4, /* and al,ah */
         0x3a, 0xc4, /* cmp al,ah */
-        0xe1, 0xdc, /* loope */
-        0x74, 0x12, /* je */
+        0xe1,       /* loope */
     };
-    const uint8_t *found = memmem(h->machine.memory + IMAGE_DELTA, end - IMAGE_DELTA, code, sizeof code);
-    if (!found)
+    const uint8_t *memory = h->machine.memory;
+    const uint8_t *found = memmem(memory + IMAGE_DELTA, end - IMAGE_DELTA, start, sizeof start);
+    if (!found || found[6] != 0x74) /* je */
         return;
-    uint64_t address = (uint64_t)(found - h->machine.memory) + 2;
+    uint64_t address = (uint64_t)(found - memory) + 4;
     uc_hook hook;
     uc_hook_add(h->machine.uc, &hook, UC_HOOK_CODE, (void *)on_flag_sync, NULL, address, address);
 }
@@ -734,7 +767,7 @@ static void on_controls(uc_engine *uc, uint64_t address, uint32_t size, void *us
     (void)uc;
     (void)size;
     Host *h = user;
-    if (address == GAME_CONTROLS + IMAGE_DELTA) {
+    if (address == game_at(GAME_CONTROLS)) {
         pad_controls_begin(&h->machine);
     } else {
         h->last_controls = h->now;
@@ -748,7 +781,7 @@ static void on_flipped(uc_engine *uc, uint64_t address, uint32_t size, void *use
     (void)address;
     (void)size;
     Host *h = user;
-    scene_publish(&h->capture, h->machine.memory + 0xa0000, h->dac, SDL_GetTicksNS(), true);
+    publish(h, true);
     h->last_flip = h->now;
     ++h->flips;
 }
@@ -765,27 +798,38 @@ static void on_push(uc_engine *uc, uint64_t address, uint32_t size, void *user)
 {
     (void)uc;
     (void)size;
-    scene_push(&((Host *)user)->capture, (uint32_t)address - IMAGE_DELTA);
+    scene_push(&((Host *)user)->capture, (uint32_t)address);
 }
 
-static void add_game_hook(Host *h, uint32_t address, uc_cb_hookcode_t callback)
+static void on_wheels(uc_engine *uc, uint64_t address, uint32_t size, void *user)
+{
+    (void)uc;
+    (void)address;
+    (void)size;
+    scene_driver(&((Host *)user)->capture);
+}
+
+static void add_game_hook(Host *h, GameAddress place, uc_cb_hookcode_t callback)
 {
     uc_hook hook;
-    address += IMAGE_DELTA;
+    if (!game_has(place))
+        return;
+    uint32_t address = game_at(place);
     uc_hook_add(h->machine.uc, &hook, UC_HOOK_CODE, (void *)callback, h, address, address);
 }
 
 /* Hooks inside the game itself, which need the release they were made for. */
 static void add_game_hooks(Host *h)
 {
-    h->known = game_known(&h->machine);
     if (!h->known) {
-        fprintf(stderr, "indycar: this is not version 1.05, so 3D and analog driving are off\n");
+        fprintf(stderr, "indycar: this release is unknown, so 3D and analog driving are off\n");
         return;
     }
     add_game_hook(h, GAME_CONTROLS, on_controls);
     add_game_hook(h, GAME_CONTROLS_READ, on_controls);
     add_game_hook(h, GAME_FLIPPED, on_flipped);
+    add_game_hook(h, GAME_FLIPPED_SVGA, on_flipped);
+    add_game_hook(h, GAME_WHEELS_CHOSEN, on_wheels);
     add_game_hook(h, GAME_SET_VIEW, on_set_view);
     add_game_hook(h, GAME_PUSH_CAMERA, on_push);
     add_game_hook(h, GAME_PUSH_OBJECT, on_push);
@@ -1234,7 +1278,7 @@ static unsigned show(Window *w)
 
 static void usage(void)
 {
-    puts("Run the DOS version of IndyCar Racing (1993) on Linux.\n\n"
+    puts("Run the DOS version of IndyCar Racing or IndyCar Racing II on Linux.\n\n"
          "Usage: indycar [OPTIONS] GAME_DIRECTORY|INDYCAR.EXE [DOS_ARGUMENTS...]\n\n"
          "  --fullscreen    Start in fullscreen mode.\n"
          "  --mute          Run without sound.\n"
@@ -1325,13 +1369,17 @@ int main(int argc, char **argv)
     Host *h = &host;
     size_t size = 0;
     uint8_t *file = read_file(program, &size);
-    char *config = dos_user_directory("XDG_CONFIG_HOME", "/.config");
-    char *state = dos_user_directory("XDG_STATE_HOME", "/.local/state");
     LeImage image;
-    if (!file || !config || !state || (script && !load_script(h, script)) ||
-        !machine_init(&h->machine, arguments) ||
-        !le_load(file, size, h->machine.memory, MEMORY_SIZE, IMAGE_DELTA, SELECTOR_DATA, &image) ||
-        !dos_init(&h->dos, directory, config, state) || !add_hooks(h))
+    if (!file || (script && !load_script(h, script)) || !machine_init(&h->machine, arguments) ||
+        !le_load(file, size, h->machine.memory, MEMORY_SIZE, IMAGE_DELTA, SELECTOR_DATA, &image))
+        return 1;
+    game_find(&h->machine);
+    h->known = game != NULL;
+    const char *title = h->known ? game->title : "IndyCar Racing";
+    const char *name = h->known ? game->directory : "indycar-racing";
+    char *config = dos_user_directory("XDG_CONFIG_HOME", "/.config", name);
+    char *state = dos_user_directory("XDG_STATE_HOME", "/.local/state", name);
+    if (!config || !state || !dos_init(&h->dos, directory, config, state) || !add_hooks(h))
         return 1;
     h->program = state_checksum(file, size);
     free(file);
@@ -1343,7 +1391,7 @@ int main(int argc, char **argv)
     h->machine.extended_start = (image.end + 0xffff) & ~0xffffu;
     uc_reg_write(h->machine.uc, UC_X86_REG_ESP, &image.stack);
 
-    SDL_SetAppMetadata("IndyCar Racing", "0.1.0", "indycar-racing");
+    SDL_SetAppMetadata(title, "0.1.0", name);
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "indycar: SDL: %s\n", SDL_GetError());
         return 1;
@@ -1372,7 +1420,7 @@ int main(int argc, char **argv)
     if (!h->lock || !h->shot_saved || !h->requested || !scene_open(&h->capture, &h->machine))
         return 1;
     h->capture.want_car = vr != VR_OFF;
-    if (!display_open(d, vr, &w->settings))
+    if (!display_open(d, title, vr, &w->settings))
         return 1;
     if (h->needs_pad) {
         SDL_VirtualJoystickDesc desc;

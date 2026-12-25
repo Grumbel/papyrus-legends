@@ -11,7 +11,7 @@
 #include <zlib.h>
 
 /* Increase the version when the variables or the program's patches change. */
-enum { VERSION = 1 };
+enum { VERSION = 2 };
 
 static const char magic[8] = "INDYSAV";
 

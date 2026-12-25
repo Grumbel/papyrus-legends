@@ -18,14 +18,22 @@ struct TextureSlot {
 
 /* Each routine draws one primitive described at ESI and returns. */
 static const struct {
-    uint32_t address;
+    GameAddress place;
     uint8_t original[3], replacement[3]; /* out port,al; ret */
 } patches[] = {
     { GAME_DRAW_FLAT, { 0x55, 0xe8, 0x3c }, { 0xe6, PORT_FLAT, 0xc3 } },
-    { GAME_DRAW_TEXTURED, { 0x55, 0xa1, 0xf4 }, { 0xe6, PORT_TEXTURED, 0xc3 } },
+    { GAME_DRAW_TEXTURED, { 0x55, 0xa1, 0 }, { 0xe6, PORT_TEXTURED, 0xc3 } },
     { GAME_DRAW_SPRITE, { 0xad, 0x56, 0xe8 }, { 0xe6, PORT_SPRITE, 0xc3 } },
     { GAME_DRAW_COLORED_SPRITE, { 0xad, 0x56, 0xe8 }, { 0xe6, PORT_COLORED_SPRITE, 0xc3 } },
 };
+
+static void patch_bytes(size_t index, bool replacement, uint8_t out[3])
+{
+    memcpy(out, replacement ? patches[index].replacement : patches[index].original, 3);
+    /* It starts by reading this address. */
+    if (!replacement && patches[index].place == GAME_DRAW_TEXTURED)
+        out[2] = (uint8_t)game_at(GAME_VIEW_RIGHT);
+}
 
 /* Transforms */
 
@@ -66,14 +74,14 @@ Transform transform_inverse(const Transform *t)
     return r;
 }
 
-/* Reads 16.16 rotation and integer position. */
+/* Reads 16.16 rotation and integer position at runtime addresses. */
 static Transform load_transform(const Machine *m, uint32_t rotation, uint32_t position)
 {
     Transform t;
     for (int i = 0; i < 9; ++i)
-        t.rotation[i] = (int32_t)game32(m, rotation + 4 * (uint32_t)i) / 65536.0;
+        t.rotation[i] = (int32_t)load32(m, rotation + 4 * (uint32_t)i) / 65536.0;
     for (int i = 0; i < 3; ++i)
-        t.position[i] = position ? (int32_t)game32(m, position + 4 * (uint32_t)i) : 0;
+        t.position[i] = position ? (int32_t)load32(m, position + 4 * (uint32_t)i) : 0;
     return t;
 }
 
@@ -234,7 +242,7 @@ static int load_sprite(SceneCapture *c, uint32_t address, bool colored)
         if (r[0] < last || r[0] >= bottom)
             break;
         last = r[0];
-        uint8_t color = colored ? m->memory[GAME_REMAP + IMAGE_DELTA + r[3]] : r[3];
+        uint8_t color = colored ? m->memory[game_at(GAME_REMAP) + r[3]] : r[3];
         for (int x = r[1]; x <= r[2]; ++x)
             pixels[r[0] * SPRITE_SIZE + x] = color;
     }
@@ -274,20 +282,24 @@ static void open_segment(SceneCapture *c)
     if (s->segment_count == MAX_SEGMENTS)
         return;
     SceneSegment *segment = &s->segments[s->segment_count++];
-    int left = (int)game32(m, GAME_VIEW_LEFT), top = (int)game32(m, GAME_VIEW_TOP);
-    segment->x = SDL_clamp(left, 0, VGA_WIDTH);
-    segment->y = SDL_clamp(top, 0, VGA_HEIGHT);
-    segment->width = SDL_clamp((int)game32(m, GAME_VIEW_RIGHT) + 1, segment->x, VGA_WIDTH) - segment->x;
-    segment->height = SDL_clamp((int)game32(m, GAME_VIEW_BOTTOM) + 1, segment->y, VGA_HEIGHT) - segment->y;
+    /* Views are as large as the back buffer or smaller. */
+    int right = (int)game32(m, GAME_VIEW_RIGHT) + 1, bottom = (int)game32(m, GAME_VIEW_BOTTOM) + 1;
+    int width = c->width, height = c->height;
+    segment->x = SDL_clamp((int)game32(m, GAME_VIEW_LEFT), 0, width);
+    segment->y = SDL_clamp((int)game32(m, GAME_VIEW_TOP), 0, height);
+    segment->width = SDL_clamp(right, segment->x, width) - segment->x;
+    segment->height = SDL_clamp(bottom, segment->y, height) - segment->y;
     segment->first = s->item_count;
     segment->count = 0;
 
     uint32_t buffer = game32(m, GAME_BACK_BUFFER);
-    if (readable(buffer, VGA_PIXELS)) {
+    segment->background.width = width;
+    segment->background.height = height;
+    if (readable(buffer, (uint64_t)(width * height))) {
         uint8_t *pixels = m->memory + buffer;
-        memcpy(segment->background, pixels, VGA_PIXELS);
+        memcpy(segment->background.pixels, pixels, (size_t)(width * height));
         for (int y = 0; y < segment->height; ++y)
-            memset(pixels + (segment->y + y) * VGA_WIDTH + segment->x, KEY_COLOR, (size_t)segment->width);
+            memset(pixels + (segment->y + y) * width + segment->x, KEY_COLOR, (size_t)segment->width);
     }
     c->segment_open = true;
     c->segment_view = view;
@@ -297,14 +309,14 @@ static void open_segment(SceneCapture *c)
 Transform scene_view_base(const Machine *m)
 {
     uint32_t base = load32(m, game32(m, GAME_VIEW) + 0x20);
-    return base >= IMAGE_DELTA ? load_transform(m, base - IMAGE_DELTA, 0) : (Transform){ 0 };
+    return base >= IMAGE_DELTA ? load_transform(m, base, 0) : (Transform){ 0 };
 }
 
 static int record_matrix(SceneCapture *c, uint32_t record, uint32_t key, int parent)
 {
     const Machine *m = c->machine;
     SceneMatrix matrix = {
-        .to_camera = load_transform(m, GAME_MATRIX, GAME_MATRIX_POSITION),
+        .to_camera = load_transform(m, game_at(GAME_MATRIX), game_at(GAME_MATRIX_POSITION)),
         .parent = parent,
         .key = key,
     };
@@ -335,8 +347,8 @@ void scene_push(SceneCapture *c, uint32_t address)
     const Machine *m = c->machine;
     if (!c->active)
         return;
-    uint32_t esp, esi;
-    if (address == GAME_PUSHED) {
+    uint32_t esp;
+    if (address == game_at(GAME_PUSHED)) {
         uint32_t record = game32(m, GAME_MATRIX_RECORD);
         /* A camera starts over from the view, whose matrix has no entry. */
         int parent = c->next_key & 1 ? -1 : find_record(c, load32(m, record + 0x40));
@@ -344,18 +356,24 @@ void scene_push(SceneCapture *c, uint32_t address)
         return;
     }
     uc_reg_read(m->uc, UC_X86_REG_ESP, &esp);
-    uc_reg_read(m->uc, UC_X86_REG_ESI, &esi);
     uint32_t caller = load32(m, esp);
-    if (caller == GAME_WHEEL_RETURN + IMAGE_DELTA) {
-        c->writing->driver = true;
-        if (c->want_car && c->writing->car < 0)
-            car_capture(c, load32(m, esp + 8), load32(m, esp + 4));
-    }
-    c->wheel = caller == GAME_WHEEL_RETURN + IMAGE_DELTA || caller == GAME_WHEEL2_RETURN + IMAGE_DELTA;
-    if (address == GAME_PUSH_CAMERA)
+    c->wheel = caller >= game_at(GAME_WHEELS) && caller < game_at(GAME_WHEELS_END);
+    if (address == game_at(GAME_PUSH_CAMERA))
         c->next_key = caller << 1 | 1;
     else /* The display list operation has pushed its own address. */
-        c->next_key = (caller - IMAGE_DELTA == GAME_OBJECT_RETURN ? load32(m, esp + 4) : caller) << 1;
+        c->next_key = (caller == game_at(GAME_OBJECT_RETURN) ? load32(m, esp + 4) : caller) << 1;
+}
+
+void scene_driver(SceneCapture *c)
+{
+    const Machine *m = c->machine;
+    if (!c->active)
+        return;
+    uint32_t esp;
+    uc_reg_read(m->uc, UC_X86_REG_ESP, &esp);
+    c->writing->driver = true;
+    if (c->want_car && c->writing->car < 0)
+        car_capture(c, load32(m, esp + 4), load32(m, esp));
 }
 
 void scene_view_changed(SceneCapture *c)
@@ -418,12 +436,13 @@ void scene_add_link(SceneCapture *c, int node)
 /* The car's model has a black polygon instead of the cockpit's inside. */
 static bool is_opening(const Scene *s, const SceneItem *item)
 {
-    if (item->texture >= 0 || item->color || item->count != 4)
+    static const int rear_x = 8185, rear_z = 3399, front_x = 20178, front_z = 4999;
+    if (item->texture >= 0 || item->count != 4)
         return false;
     for (int i = 0; i < 4; ++i) {
         const SceneVertex *v = &s->vertices[item->first + i];
-        if (!(v->x == GAME_OPENING_REAR_X && v->z == GAME_OPENING_REAR_Z) &&
-            !(v->x == GAME_OPENING_FRONT_X && v->z == GAME_OPENING_FRONT_Z))
+        if (!(v->x == rear_x && v->z == rear_z) &&
+            !(v->x == front_x && v->z == front_z))
             return false;
     }
     return true;
@@ -460,6 +479,8 @@ bool scene_port(SceneCapture *c, unsigned port)
         item->texture = find_texture(c, load32(m, esi + 8), true, port == PORT_COLORED_SPRITE);
         add_game_vertex(c, load32(m, esi));
         double scale = (int32_t)load32(m, esi + 4) * ((int32_t)game32(m, GAME_VIEW_SCALE) / 65536.0);
+        if (game_has(GAME_VIEW_SIZE))
+            scale *= game32(m, GAME_VIEW_SIZE) / 320.0;
         add_vertex(c->writing, (float)scale, 0, 0, 0, 0);
     } else {
         add_polygon(c, esi);
@@ -486,23 +507,28 @@ static Scene *free_scene(SceneCapture *c)
 
 static bool has_key(const Scene *s, const Scene *view)
 {
+    int width = s->screen.width;
+    if (width != view->screen.width || s->screen.height != view->screen.height)
+        return false;
     for (int i = 0; i < view->segment_count; ++i) {
         const SceneSegment *g = &view->segments[i];
         for (int y = 0; y < g->height; ++y)
-            if (memchr(s->screen + (g->y + y) * VGA_WIDTH + g->x, KEY_COLOR, (size_t)g->width))
+            if (memchr(s->screen.pixels + (g->y + y) * width + g->x, KEY_COLOR, (size_t)g->width))
                 return true;
     }
     return false;
 }
 
-void scene_publish(SceneCapture *c, const uint8_t *screen, const uint8_t dac[768], uint64_t time,
-                   bool flip)
+void scene_publish(SceneCapture *c, int width, int height, const uint8_t *screen,
+                   const uint8_t dac[768], uint64_t time, bool flip)
 {
     Scene *s = c->writing;
     /* The next frame is being drawn and shows any change soon. */
     if (!flip && s->segment_count)
         return;
-    memcpy(s->screen, screen, VGA_PIXELS);
+    c->width = s->screen.width = width;
+    c->height = s->screen.height = height;
+    memcpy(s->screen.pixels, screen, (size_t)(width * height));
     memcpy(s->dac, dac, 768);
     s->time = time;
 
@@ -546,7 +572,13 @@ bool scene_take(SceneCapture *c)
    the dashboard. For VR it has to draw them as well. */
 static void draw_cars_behind(SceneCapture *c, bool enable)
 {
-    static const uint8_t original[6] = { 0x0f, 0x83, 0x1b, 0x02, 0x00, 0x00 }; /* jae */
+    static const uint8_t jumps[2][6] = {
+        { 0x0f, 0x83, 0x1b, 0x02, 0x00, 0x00 }, /* jae */
+        { 0x0f, 0x83, 0xd2, 0x01, 0x00, 0x00 },
+    };
+    /* The second game draws the mirrors after the car, so it can just go on. */
+    bool simple = !game_has(GAME_MIRROR_CAR);
+    const uint8_t *original = jumps[simple];
     /* The registers and arguments are those of the code that the jump skips. */
     uint8_t code[] = {
         0x73, 0x01,                   /* jae + 1: behind */
@@ -565,14 +597,16 @@ static void draw_cars_behind(SceneCapture *c, bool enable)
         0xc3,                         /* ret */
     };
     Machine *m = c->machine;
-    uint32_t address = GAME_CAR_BEHIND + IMAGE_DELTA;
-    uint32_t heading = GAME_VIEW_HEADING + IMAGE_DELTA;
-    uint32_t mirror = GAME_MIRROR_CAR + IMAGE_DELTA - (PATCH_ADDRESS + sizeof code - 1);
+    uint32_t address = game_at(GAME_CAR_BEHIND);
+    uint32_t heading = game_at(GAME_VIEW_HEADING);
+    uint32_t mirror = game_at(GAME_MIRROR_CAR) - (PATCH_ADDRESS + sizeof code - 1);
     uint32_t distance = PATCH_ADDRESS - (address + 5);
     uint8_t call[6] = { 0xe8, 0, 0, 0, 0, 0x90 };
     memcpy(code + 20, &heading, 4);
     memcpy(code + sizeof code - 5, &mirror, 4);
     memcpy(call + 1, &distance, 4);
+    if (simple)
+        memset(call, 0x90, sizeof call);
     if (memcmp(m->memory + address, original, 6) && memcmp(m->memory + address, call, 6))
         return;
     memcpy(m->memory + PATCH_ADDRESS, code, sizeof code);
@@ -584,14 +618,15 @@ static void draw_cars_behind(SceneCapture *c, bool enable)
 void scene_enable(SceneCapture *c, bool enable)
 {
     Machine *m = c->machine;
+    uint8_t bytes[3];
     for (size_t i = 0; i < SDL_arraysize(patches); ++i) {
-        uint32_t address = patches[i].address + IMAGE_DELTA;
-        if (memcmp(m->memory + address, enable ? patches[i].original : patches[i].replacement, 3))
+        patch_bytes(i, !enable, bytes);
+        if (memcmp(m->memory + game_at(patches[i].place), bytes, 3))
             return;
     }
     for (size_t i = 0; i < SDL_arraysize(patches); ++i) {
-        uint32_t address = patches[i].address + IMAGE_DELTA;
-        memcpy(m->memory + address, enable ? patches[i].replacement : patches[i].original, 3);
+        uint32_t address = game_at(patches[i].place);
+        patch_bytes(i, enable, m->memory + address);
         uc_ctl_remove_cache(m->uc, address, address + 3);
     }
     c->active = c->wanted = enable;
@@ -601,7 +636,7 @@ void scene_enable(SceneCapture *c, bool enable)
 void scene_reload(SceneCapture *c)
 {
     bool wanted = c->wanted;
-    uint32_t address = patches[0].address + IMAGE_DELTA;
+    uint32_t address = game_at(patches[0].place);
     c->active = !memcmp(c->machine->memory + address, patches[0].replacement, 3);
     clear_view(c->writing);
     c->segment_open = false;
@@ -623,6 +658,8 @@ bool scene_open(SceneCapture *c, Machine *m)
         c->scenes[i].car = -1;
     c->writing = &c->scenes[0];
     c->frame = 1;
+    c->width = VGA_WIDTH;
+    c->height = VGA_HEIGHT;
     return c->lock && c->slots;
 }
 

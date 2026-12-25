@@ -1,11 +1,12 @@
 # AGENTS.md
 
-An SDL3 host that runs the DOS version of IndyCar Racing on Linux
-through Unicorn. README.md describes its use, and
-docs/REVERSE_ENGINEERING.md the original executable.
+An SDL3 host that runs the DOS versions of IndyCar Racing and
+IndyCar Racing II on Linux through Unicorn. README.md describes its use, and
+docs/REVERSE_ENGINEERING.md the original executables.
 
 - The game data is `../IndyCar-Racing_DOS_EN_eXoDOS-Release.zip`. Unpack
-  it outside the repository and never commit any of it.
+  it outside the repository and never commit any of it. The second game is
+  in `../IndyCR2/ICR2`. Test changes with both, and the second also with `-h`.
 - Build with `nix build`. `nix develop` has the libraries and Python with
   Capstone and Unicorn for analysis.
 - Test with `--script` (see README.md) and look at the screenshots.
@@ -24,7 +25,8 @@ docs/REVERSE_ENGINEERING.md the original executable.
 - `sound.c`: Sound Blaster and OPL on one sample timeline.
 - `input.c`: keyboard scan codes.
 - `pad.c`: gamepad driving and button bindings.
-- `game.h`: addresses inside the game.
+- `game.c`: addresses inside the games and other differences between them.
+- `svga.c`: the VESA mode of the second game.
 - `scene.c`: captures what the game draws in 3D, and hands scenes to the
   main thread.
 - `car.c`: reads the model of the player's car for VR.

@@ -42,9 +42,9 @@ void dos_interrupt(Dos *dos, Machine *m, Registers *r);
    change, if one that was open does not exist any more. */
 bool dos_state(Dos *dos, State *state);
 
-/* Creates $variable/indycar-racing, or $HOME/fallback/indycar-racing.
+/* Creates $variable/name, or $HOME/fallback/name.
    The caller frees the path. */
-char *dos_user_directory(const char *variable, const char *fallback);
+char *dos_user_directory(const char *variable, const char *fallback, const char *name);
 bool dos_make_directories(char *path);
 
 #endif

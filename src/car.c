@@ -15,7 +15,9 @@ enum {
     MAX_LIST = 64,
     MAX_NODES = 20000,
     /* The driver's eyes in the model: where its front wheels are, less
-       where the driver's view has them. */
+       where the driver's view of the first game has them. The second one
+       has the same model and draws the wheels closer and higher, but there
+       the dashboard of cockpit.c would hide the road. */
     SEAT_X = 0x7e1c - 0x4330,
     SEAT_Z = 8500 - 2253,
     WHEEL_Z = 8500,
@@ -192,41 +194,44 @@ static int walk(Walk *w, uint32_t address, int matrix, int depth)
     }
 }
 
-static uint32_t follow(const Walk *w, uint32_t global)
+static uint32_t follow(const Walk *w, GameAddress global)
 {
-    return read32(w, read32(w, global + IMAGE_DELTA));
+    return read32(w, read32(w, game_at(global)));
 }
 
 /* Rear wheels are drawn as sharp or blurred as the front wheels. */
 static uint32_t rear_wheel(const Walk *w, uint32_t left, uint32_t right)
 {
-    static const struct {
-        uint32_t front, rear;
-    } pairs[] = {
-        { GAME_WHEEL_FRONT_SIMPLE, GAME_WHEEL_REAR_SIMPLE },
-        { GAME_WHEEL_FRONT_FAST, GAME_WHEEL_REAR_FAST },
-        { GAME_WHEEL_FRONT_SLOW, GAME_WHEEL_REAR_SLOW },
-    };
-    for (size_t i = 0; i < SDL_arraysize(pairs); ++i) {
-        uint32_t front = follow(w, pairs[i].front);
-        if (front == left || front == right)
-            return follow(w, pairs[i].rear);
+    size_t i = 0;
+    for (; game->wheels[i].front; ++i) {
+        uint32_t front = read32(w, read32(w, game->wheels[i].front + IMAGE_DELTA));
+        if (front && (front == left || front == right))
+            break;
     }
-    return follow(w, GAME_WHEEL_REAR_STILL);
+    return read32(w, read32(w, game->wheels[i].rear + IMAGE_DELTA));
 }
 
 void car_capture(SceneCapture *c, uint32_t left, uint32_t right)
 {
-    static const uint32_t places[WHEEL_COUNT] = {
+    static const GameAddress places[WHEEL_COUNT] = {
         GAME_WHEEL_FRONT_LEFT, GAME_WHEEL_FRONT_RIGHT, GAME_WHEEL_REAR_LEFT, GAME_WHEEL_REAR_RIGHT,
     };
     const Machine *m = c->machine;
     Walk w = { .capture = c };
-    SDL_memcpy(w.remap, m->memory + GAME_REMAP + IMAGE_DELTA, sizeof w.remap);
+    SDL_memcpy(w.remap, m->memory + game_at(GAME_REMAP), sizeof w.remap);
 
     uint32_t driver = game32(m, GAME_DRIVER);
-    uint8_t missing = driver < MEMORY_SIZE - 0x100 ? m->memory[driver + GAME_DRIVER_WHEELS] : 0;
-    uint32_t steer = game32(m, GAME_WHEEL_STEER), spin = game32(m, GAME_WHEEL_SPIN);
+    if (driver > MEMORY_SIZE - 0x200)
+        return;
+    uint32_t lost = load32(m, driver + game->lost_rear.offset);
+    uint32_t steer = game32(m, GAME_WHEEL_STEER);
+    uint32_t spin = game_has(GAME_WHEEL_SPIN) ? game32(m, GAME_WHEEL_SPIN)
+                                              : load32(m, driver + game->spin_offset);
+    uint32_t model;
+    if (game_has(GAME_CAR_MODEL))
+        model = follow(&w, GAME_CAR_MODEL);
+    else /* Without its place on the track. */
+        model = read32(&w, read32(&w, load32(m, driver + game->model_offset)) + 28);
     uint32_t rear = rear_wheel(&w, left, right);
     for (int i = 0; i < WHEEL_COUNT; ++i) {
         uint32_t address = follow(&w, places[i]);
@@ -241,12 +246,12 @@ void car_capture(SceneCapture *c, uint32_t left, uint32_t right)
     }
     w.wheels[FRONT_LEFT].list = left;
     w.wheels[FRONT_RIGHT].list = right;
-    w.wheels[REAR_LEFT].list = missing & 0x20 ? 0 : rear;
-    w.wheels[REAR_RIGHT].list = missing & 0x08 ? 0 : rear;
+    w.wheels[REAR_LEFT].list = (lost & game->lost_rear.left) == game->lost_rear.left ? 0 : rear;
+    w.wheels[REAR_RIGHT].list = (lost & game->lost_rear.right) == game->lost_rear.right ? 0 : rear;
 
     SceneMatrix root = { .parent = -1, .key = SCENE_CAR_KEY };
     root.base = scene_view_base(m);
     Transform seat = pose(-SEAT_X, 0, -SEAT_Z, 0, 0, 0);
     root.to_camera = transform_multiply(&root.base, &seat);
-    c->writing->car = walk(&w, follow(&w, GAME_CAR_MODEL), scene_add_matrix(c, &root), 0);
+    c->writing->car = walk(&w, model, scene_add_matrix(c, &root), 0);
 }

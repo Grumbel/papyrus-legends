@@ -47,9 +47,12 @@ are. The device used last steers.
 | Back, guide | Menu of this program | Menu of this program |
 | Start | Back (Escape) | Race menu (Escape) |
 
+In IndyCar Racing II, Y shows the standings (F2), clicking the left stick
+the lap information (F1), and the D-pad changes the boost with K and L.
+
 Below 2 mph the D-pad moves the selection of the pit menu instead.
 
-## Keys in the game
+## Keys in IndyCar Racing
 
 | Key | Action |
 | --- | --- |
@@ -69,3 +72,24 @@ Below 2 mph the D-pad moves the selection of the pit menu instead.
 | `[`, `]` | Rear anti-roll bar |
 | H, B | Toggle automatic shifting and braking |
 | T | Talk in two-player races |
+
+## Keys in IndyCar Racing II
+
+| Key | Action |
+| --- | --- |
+| Keypad 8, keypad 5 | Throttle, brake (default settings) |
+| Keypad 4, 6 | Steer (default settings) |
+| Keypad 9, 3 | Shift (default settings) |
+| Keypad 2 | Reverse (default settings) |
+| Escape | Race menu |
+| P | Pause |
+| Shift+R | Restart the session |
+| F1, F2 | Lap information, standings |
+| D | Speed or engine speed on the display |
+| K, L | Less, more turbo boost |
+| `;`, `'` | Brake bias |
+| `-`, `=` | Front anti-roll bar |
+| `[`, `]` | Rear anti-roll bar |
+
+The cursor keys are not the same as those of the keypad. Without a keypad,
+choose other keys in the game's options.

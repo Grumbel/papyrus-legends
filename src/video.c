@@ -58,14 +58,14 @@ unsigned video_program(const char *vertex, const char *fragment)
     return program;
 }
 
-bool video_open(Video *v, int samples)
+bool video_open(Video *v, const char *title, int samples)
 {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, samples > 0);
     SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, samples);
-    v->window = SDL_CreateWindow("IndyCar Racing", 960, 720,
+    v->window = SDL_CreateWindow(title, 960, 720,
                                  SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
     if (v->window)
         v->context = SDL_GL_CreateContext(v->window);
@@ -80,7 +80,6 @@ bool video_open(Video *v, int samples)
     glGenVertexArrays(1, &v->vertex_array);
     glGenTextures(1, &v->texture);
     glBindTexture(GL_TEXTURE_2D, v->texture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, VGA_WIDTH, VGA_HEIGHT, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     return true;
@@ -129,14 +128,20 @@ void video_begin(Video *v)
     glViewport(x, y, width, height);
 }
 
-unsigned video_upload(Video *v, const uint8_t *indices, int key)
+unsigned video_upload(Video *v, const Picture *picture, int key)
 {
-    static uint32_t pixels[VGA_PIXELS];
-    for (int i = 0; i < VGA_PIXELS; ++i)
-        pixels[i] = indices[i] == key ? 0 : v->colors[indices[i]];
+    static uint32_t pixels[PICTURE_PIXELS];
+    int width = picture->width, height = picture->height;
+    for (int i = 0; i < width * height; ++i)
+        pixels[i] = picture->pixels[i] == key ? 0 : v->colors[picture->pixels[i]];
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, v->texture);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, VGA_WIDTH, VGA_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    if (width != v->width || height != v->height)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    else
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    v->width = width;
+    v->height = height;
     return v->texture;
 }
 
@@ -149,9 +154,9 @@ static void draw_texture(Video *v)
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
-void video_draw(Video *v, const uint8_t *indices, int key)
+void video_draw(Video *v, const Picture *picture, int key)
 {
-    video_upload(v, indices, key);
+    video_upload(v, picture, key);
     draw_texture(v);
 }
 
@@ -180,9 +185,9 @@ void video_end(Video *v)
     SDL_GL_SwapWindow(v->window);
 }
 
-SDL_Surface *video_read(const Video *v, const uint8_t *indices)
+SDL_Surface *video_read(const Video *v, const Picture *picture)
 {
-    int left = 0, top = 0, width = VGA_WIDTH, height = VGA_HEIGHT;
+    int left = 0, top = 0, width = picture->width, height = picture->height;
     if (v->program)
         video_viewport(v, &left, &top, &width, &height);
     SDL_Surface *surface = SDL_CreateSurface(width, height, SDL_PIXELFORMAT_XBGR8888);
@@ -194,17 +199,17 @@ SDL_Surface *video_read(const Video *v, const uint8_t *indices)
         glPixelStorei(GL_PACK_ROW_LENGTH, 0);
         SDL_FlipSurface(surface, SDL_FLIP_VERTICAL);
     }
-    for (int y = 0; y < VGA_HEIGHT && !v->program; ++y) {
+    for (int y = 0; y < picture->height && !v->program; ++y) {
         uint32_t *row = (uint32_t *)((uint8_t *)surface->pixels + y * surface->pitch);
-        for (int x = 0; x < VGA_WIDTH; ++x)
-            row[x] = v->colors[indices[y * VGA_WIDTH + x]];
+        for (int x = 0; x < width; ++x)
+            row[x] = v->colors[picture->pixels[y * width + x]];
     }
     return surface;
 }
 
-bool video_save(const Video *v, const uint8_t *indices, const char *path)
+bool video_save(const Video *v, const Picture *picture, const char *path)
 {
-    SDL_Surface *surface = video_read(v, indices);
+    SDL_Surface *surface = video_read(v, picture);
     if (!surface)
         return false;
     bool ok = SDL_SaveBMP(surface, path);

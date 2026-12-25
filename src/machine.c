@@ -46,6 +46,23 @@ void selector_set(Machine *m, uint16_t selector, uint32_t base, uint32_t limit, 
     entry[7] = (uint8_t)(base >> 24);
 }
 
+static void selector_set_base(Machine *m, uint16_t selector, uint32_t base)
+{
+    uint8_t *entry = m->memory + GDT_ADDRESS + (selector & 0x1ff8u);
+    entry[2] = (uint8_t)base;
+    entry[3] = (uint8_t)(base >> 8);
+    entry[4] = (uint8_t)(base >> 16);
+    entry[7] = (uint8_t)(base >> 24);
+}
+
+/* Takes the access byte and the flags in the format of DPMI function 9. */
+static void selector_set_rights(Machine *m, uint16_t selector, unsigned rights)
+{
+    uint8_t *entry = m->memory + GDT_ADDRESS + (selector & 0x1ff8u);
+    entry[5] = (uint8_t)((rights & 0x9f) | 0x11); /* Everything runs in ring 0. */
+    entry[6] = (uint8_t)((entry[6] & 0x8f) | (rights >> 8 & 0xc0));
+}
+
 uint32_t selector_base(const Machine *m, uint16_t selector)
 {
     if (selector / 8 >= GDT_ENTRIES)
@@ -234,7 +251,7 @@ static uint32_t pair(uint32_t high, uint32_t low)
     return high << 16 | (low & 0xffff);
 }
 
-void dpmi_interrupt(Machine *m, Registers *r, bool (*real_mode)(int, Registers *))
+void dpmi_interrupt(Machine *m, Registers *r, RealModeInterrupt real_mode, void *user)
 {
     unsigned function = r->eax & 0xffff;
     bool failed = false;
@@ -263,11 +280,24 @@ void dpmi_interrupt(Machine *m, Registers *r, bool (*real_mode)(int, Registers *
         set_pair(&r->ecx, &r->edx, selector_base(m, (uint16_t)r->ebx));
         break;
     case 0x0007:
-        selector_set(m, (uint16_t)r->ebx, pair(r->ecx, r->edx), 0xffffffff, false);
+        selector_set_base(m, (uint16_t)r->ebx, pair(r->ecx, r->edx));
         break;
     case 0x0008: {
         uint16_t selector = (uint16_t)r->ebx;
         selector_set(m, selector, selector_base(m, selector), pair(r->ecx, r->edx), false);
+        break;
+    }
+    case 0x0009:
+        selector_set_rights(m, (uint16_t)r->ebx, r->ecx & 0xffff);
+        break;
+    case 0x000a: { /* A data descriptor for the same memory. */
+        uint16_t alias = selector_allocate(m, 0, 0);
+        failed = !alias;
+        if (alias)
+            memcpy(m->memory + GDT_ADDRESS + alias, m->memory + GDT_ADDRESS + (r->ebx & 0x1ff8), 8);
+        if (alias)
+            m->memory[GDT_ADDRESS + alias + 5] = 0x93;
+        r->eax = alias;
         break;
     }
     case 0x0100: { /* Allocate conventional memory. */
@@ -306,7 +336,10 @@ void dpmi_interrupt(Machine *m, Registers *r, bool (*real_mode)(int, Registers *
             .ebx = load32(m, frame + 16), .edx = load32(m, frame + 20),
             .ecx = load32(m, frame + 24), .eax = load32(m, frame + 28),
         };
-        failed = !real_mode((int)(r->ebx & 0xff), &real);
+        /* Real-mode segments get descriptors, so that ES works as usual. */
+        real.es = SELECTOR_REAL;
+        selector_set(m, SELECTOR_REAL, (uint32_t)load16(m, frame + 0x22) << 4, 0xffff, false);
+        failed = !real_mode(user, (int)(r->ebx & 0xff), &real);
         store32(m, frame, real.edi);
         store32(m, frame + 4, real.esi);
         store32(m, frame + 8, real.ebp);

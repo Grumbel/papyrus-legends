@@ -41,7 +41,7 @@ struct Sound {
     opl3_chip chip;
     OplEvent events[EVENTS];
     unsigned event_head, event_tail;
-    int16_t pcm[RING];
+    int16_t pcm[RING][2];
     uint64_t play, written;
     bool playing;
     int volume; /* Percent. */
@@ -60,6 +60,9 @@ struct Sound {
     int argument_count, argument_needed;
     double rate;
     bool speaker, dma_active, auto_init, paused, irq_line, irq_due;
+    bool stereo, is_signed; /* Of samples from memory. */
+    int channel;            /* The next byte is for. */
+    int16_t sample[2];
     uint32_t block, left;
     uint64_t dma_time; /* Nanoseconds when the next byte plays. */
     double dma_fraction;
@@ -96,12 +99,12 @@ static void SDLCALL render(void *user, SDL_AudioStream *stream, int additional, 
             }
             int16_t opl[2];
             OPL3_GenerateResampled(&s->chip, opl);
-            int16_t *pcm = &s->pcm[s->play % RING];
+            int16_t *pcm = s->pcm[s->play % RING];
             for (int side = 0; side < 2; ++side) {
-                int mixed = (opl[side] * 2 + *pcm) * s->volume / 100;
+                int mixed = (opl[side] * 2 + pcm[side]) * s->volume / 100;
                 out[2 * i + side] = (int16_t)SDL_clamp(mixed, -32768, 32767);
             }
-            *pcm = 0;
+            pcm[0] = pcm[1] = 0;
             ++s->play;
         }
         SDL_UnlockMutex(s->lock);
@@ -209,6 +212,10 @@ void sound_state(Sound *s, State *state)
     STATE_IO(state, s->paused);
     STATE_IO(state, s->irq_line);
     STATE_IO(state, s->irq_due);
+    STATE_IO(state, s->stereo);
+    STATE_IO(state, s->is_signed);
+    STATE_IO(state, s->channel);
+    STATE_IO(state, s->sample);
     STATE_IO(state, s->block);
     STATE_IO(state, s->left);
     STATE_IO(state, s->dma_time);
@@ -290,8 +297,12 @@ static void dsp_output(Sound *s, uint8_t value)
         s->output[s->output_count++] = value;
 }
 
-static void dsp_start(Sound *s, uint32_t length, bool auto_init, uint64_t now)
+/* The mode has the bits of the Sound Blaster 16. */
+static void dsp_start(Sound *s, uint32_t length, bool auto_init, uint8_t mode, uint64_t now)
 {
+    s->stereo = mode & 0x20;
+    s->is_signed = mode & 0x10;
+    s->channel = 0;
     s->block = s->left = length;
     s->auto_init = auto_init;
     s->paused = false;
@@ -307,15 +318,19 @@ static void dsp_command(Sound *s, uint64_t now)
     switch (s->command) {
     case 0x10: { /* Direct output. */
         SDL_LockMutex(s->lock);
-        s->pcm[to_samples(now) % RING] = (int16_t)((a[0] - 128) * 128);
+        int16_t *pcm = s->pcm[to_samples(now) % RING];
+        pcm[0] = pcm[1] = (int16_t)((a[0] - 128) * 128);
         SDL_UnlockMutex(s->lock);
         break;
     }
     case 0x14: case 0x15: case 0x91:
-        dsp_start(s, length, false, now);
+        dsp_start(s, length, false, 0, now);
         break;
     case 0x1c: case 0x90:
-        dsp_start(s, s->block, true, now);
+        dsp_start(s, s->block, true, 0, now);
+        break;
+    case 0xc0: case 0xc2: case 0xc4: case 0xc6: /* 8 bits on a Sound Blaster 16. */
+        dsp_start(s, (uint32_t)(a[1] | a[2] << 8) + 1, s->command & 4, a[0], now);
         break;
     case 0x40:
         s->rate = 1000000.0 / (256 - a[0]);
@@ -358,6 +373,8 @@ static void dsp_command(Sound *s, uint64_t now)
 
 static int dsp_argument_count(uint8_t command)
 {
+    if (command >= 0xb0 && command <= 0xcf)
+        return 3;
     switch (command) {
     case 0x10: case 0x40: case 0xe0: case 0xe4:
         return 1;
@@ -482,6 +499,8 @@ unsigned sound_read(Sound *s, unsigned port, uint64_t now)
     case 0: case 8:
         return opl_status(s, now);
     case 5:
+        if (s->mixer_index == 0x82) /* Reason of the interrupt. */
+            return s->irq_line;
         return s->mixer[s->mixer_index];
     case 10: {
         if (!s->output_count)
@@ -511,14 +530,23 @@ bool sound_update(Sound *s, uint64_t now)
     while (s->dma_active && !s->paused && !channel->masked && s->dma_time <= now) {
         uint32_t address = (uint32_t)channel->page << 16 | (channel->current_address & 0xffff);
         uint8_t byte = address < s->memory_size ? s->memory[address] : 128;
-        uint64_t first = to_samples(s->dma_time);
-        s->dma_fraction += step;
-        uint64_t whole = (uint64_t)s->dma_fraction;
-        s->dma_fraction -= (double)whole;
-        s->dma_time += whole;
-        uint64_t last = to_samples(s->dma_time);
-        for (uint64_t i = first; i < last; ++i)
-            s->pcm[i % RING] = (int16_t)((byte - 128) * 128);
+        int16_t value = (int16_t)((s->is_signed ? (int8_t)byte : byte - 128) * 128);
+        s->sample[s->channel] = value;
+        if (!s->stereo)
+            s->sample[1] = value;
+        if (s->stereo && !s->channel) {
+            s->channel = 1;
+        } else {
+            s->channel = 0;
+            uint64_t first = to_samples(s->dma_time);
+            s->dma_fraction += step;
+            uint64_t whole = (uint64_t)s->dma_fraction;
+            s->dma_fraction -= (double)whole;
+            s->dma_time += whole;
+            uint64_t last = to_samples(s->dma_time);
+            for (uint64_t i = first; i < last; ++i)
+                memcpy(s->pcm[i % RING], s->sample, sizeof s->sample);
+        }
 
         channel->current_address = (channel->current_address + 1) & 0xffff;
         if (channel->current-- == 0) {

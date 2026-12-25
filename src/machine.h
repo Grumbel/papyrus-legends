@@ -22,7 +22,8 @@ enum {
     SELECTOR_PSP = 0x18,
     SELECTOR_ENVIRONMENT = 0x20,
     SELECTOR_BIOS = 0x40, /* The sound drivers read the BIOS data area through it. */
-    SELECTOR_FIRST_FREE = 0x48,
+    SELECTOR_REAL = 0x48, /* ES of a real-mode interrupt. */
+    SELECTOR_FIRST_FREE = 0x50,
     GDT_ADDRESS = 0xf0000,
     GDT_ENTRIES = 1024,
     STUB_ADDRESS = 0xf8000, /* One default handler per vector. */
@@ -117,6 +118,7 @@ bool memory_resize(Machine *m, uint32_t address, uint32_t size, uint32_t end);
 uint32_t memory_largest(const Machine *m, uint32_t start, uint32_t end);
 
 /* INT 31h. */
-void dpmi_interrupt(Machine *m, Registers *r, bool (*real_mode)(int vector, Registers *));
+typedef bool (*RealModeInterrupt)(void *user, int vector, Registers *r);
+void dpmi_interrupt(Machine *m, Registers *r, RealModeInterrupt real_mode, void *user);
 
 #endif

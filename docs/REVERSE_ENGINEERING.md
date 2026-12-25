@@ -1,6 +1,7 @@
 # Reverse-engineering notes
 
-All addresses are linked addresses in `INDYCAR.EXE` 1.05 (742377 bytes).
+All addresses are linked addresses in `INDYCAR.EXE` 1.05 (742377 bytes),
+except in the last chapter, which is about IndyCar Racing II.
 The host loads the image 400000h higher, so add 400000h for the runtime
 address.
 
@@ -167,3 +168,50 @@ hook on the instruction at 12918h, which makes Unicorn store the flags.
 
 Leaving `uc_emu_start` costs about 10 µs, so the host stops the CPU only
 to deliver an interrupt.
+
+## IndyCar Racing II
+
+`INDYCAR.EXE` 1.0.1 has 1142371 bytes and prints 1.0.0. Its code is at
+10000h-998CEh and its data at A0000h-1162D0h. It is the same engine: display
+lists, vertices, matrix records, views, the control routine and even the
+shape of the cars are the same, only at other addresses. `game.c` has both
+tables.
+
+| Address | Purpose |
+| --- | --- |
+| 2E6CCh, 2EEA7h | Read the controls, and before the driving aids. Steering is at `[ESP+28h]` |
+| 77CECh, B190Ch | Display list interpreter and its table |
+| 87260h, 863E0h | Fill flat and textured polygons |
+| 77D84h, 78105h | Draw sprites |
+| 74DECh | Set the view |
+| 747E0h, 74820h | Copy the picture to the screen in VGA and SVGA |
+| 74C23h, 74CFBh | Set the VESA mode, select its bank |
+| 385DCh | Front wheels in the driver's view |
+| 39D10h | Draws a car. The jump at 39D88h leaves out cars behind the driver |
+| 107C0h | Chooses a wheel by speed and detail |
+| 13ED0h | Sets the boost, which is at A8840h |
+| 77B78h | Was a key pressed? EDX is its scan code, 60h higher or so for cursor keys |
+
+| Address | Data |
+| --- | --- |
+| DAA04h | Pointer to the player's record |
+| +44h, +54h | Rotation of the wheels, pointer to the pointer to the model |
+| +C4h | Two bits for each wheel, both set if it is gone |
+| +E0h | Speed in units per 1/15 s |
+| ABEB0h | Paused, a byte |
+| AB8B0h | Control settings |
+| B177Ch | Video mode |
+| B1814h | Larger side of the view, by which sprites are scaled |
+
+Differences that matter to the host:
+
+- `-h` uses VESA mode 101h, 640x480, through a bank of 64 KiB at A0000h. The
+  game calls the BIOS with DPMI function 0300h.
+- The sound drivers (`HMIDRV.386`) run in segments with a base of their own,
+  and play stereo with the command C4h of the Sound Blaster 16.
+- The driver's view has the front wheels at 22500, +-17497, -7000 (-7700 in
+  SVGA) from the eyes, closer than in the first game. For VR the eyes stay
+  where they were in the first game: from the position of these wheels, they
+  would be too low for the 3D cockpit.
+- The mirrors draw cars on their own, so the jump at 39D88h can just go.
+- The dashboard is at other places in VGA and SVGA, see `cockpit.c`.

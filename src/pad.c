@@ -253,10 +253,10 @@ void pad_controls_apply(Pad *pad, Machine *m, Input *input)
 
     /* The device that was used last steers. Digital steering turns the
        wheel at a fixed rate, which an analog stick must not. */
-    if (pad->steer == 0 && load32(m, esp + 0x10))
+    if (pad->steer == 0 && load32(m, esp + game->steer_slot))
         pad->steer_owner = false;
     if (pad->steer_owner) {
-        store32(m, esp + 0x10, (uint32_t)(int32_t)(pad->steer * GAME_FULL_CONTROL));
+        store32(m, esp + game->steer_slot, (uint32_t)(int32_t)(pad->steer * GAME_FULL_CONTROL));
         game_set32(m, GAME_STEER_DIGITAL, 0);
     }
 
@@ -267,7 +267,7 @@ void pad_controls_apply(Pad *pad, Machine *m, Input *input)
         throttle = SDL_max(throttle, (uint32_t)(pad->throttle * GAME_FULL_CONTROL));
         if (level > brake)
             brake = level;
-        if (brake)
+        if (brake && game_has(GAME_BRAKE_LEVEL))
             game_set32(m, GAME_BRAKE_LEVEL, brake);
         game_set32(m, GAME_THROTTLE_DIGITAL, 0);
     }
@@ -286,7 +286,12 @@ void pad_controls_apply(Pad *pad, Machine *m, Input *input)
     }
     pad->shift_up = pad->shift_down = false;
 
-    if (pad->boost_step) {
+    if (pad->boost_step && game->boost_steps) {
+        SDL_Scancode key = pad->boost_step > 0 ? SDL_SCANCODE_L : SDL_SCANCODE_K;
+        input_key(input, key, true);
+        input_key(input, key, false);
+        pad->boost_step = 0;
+    } else if (pad->boost_step) {
         int level = SDL_clamp((int)game32(m, GAME_BOOST) + pad->boost_step, 1, 9);
         input_key(input, (SDL_Scancode)(SDL_SCANCODE_1 + level - 1), true);
         input_key(input, (SDL_Scancode)(SDL_SCANCODE_1 + level - 1), false);
