@@ -45,6 +45,11 @@ typedef enum {
     GAME_TRACK_AHEAD,         /* Draws what was added ahead, */
     GAME_TRACK_BEHIND,        /* behind, */
     GAME_TRACK_NEAR,          /* and next to the camera. */
+    /* The cars, see opponents.c. */
+    GAME_CARS_CHOOSE,         /* Chooses those to draw. */
+    GAME_CARS_AHEAD,          /* How many it takes at most, */
+    GAME_CARS_BEHIND,
+    GAME_CARS_CHOSEN,         /* and where it puts them, if that has to move. */
     GAME_OBJECT_RETURN,       /* The display list pushes an object. */
     GAME_WHEELS,              /* The driver's view draws the front wheels. */
     GAME_WHEELS_CHOSEN,       /* In it: [esp] is the right one, [esp+4] the left one. If
@@ -131,6 +136,8 @@ typedef struct {
         uint32_t front, rear;
     } wheels[7];
     uint32_t track_records; /* What is at GAME_TRACK_RECORDS. */
+    uint32_t cars_choose_size;  /* Of the code at GAME_CARS_CHOOSE. */
+    uint32_t cars_distance[2];  /* Operands with the largest distance of a car. */
     int behind_skip; /* Length of the jump at GAME_CAR_BEHIND. */
     bool boost_steps; /* Keys for more and less boost, instead of one for each level. */
     int info_boxes; /* On F1 and the next keys. The cursor keys change settings in them. */

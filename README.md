@@ -37,6 +37,9 @@ The host draws the 3D views itself with OpenGL 3.3, at the window's
 resolution and with motion between the game's 15 frames per second.
 Cars and the track keep their detail further away than in the original, and
 the track goes on behind the car for the mirrors.
+All cars in the race are drawn wherever the track is, while the originals stop
+at six cars ahead, three behind and 400 m. "Opponents Drawn" and similar options
+of the later games only matter for the original's own drawing.
 The menu (F12) or `--software` switches to the original's own drawing.
 Menus, the dashboard and sparks keep the pixels of the original.
 

@@ -7,6 +7,7 @@
 
 #include "car.h"
 #include "game.h"
+#include "opponents.h"
 #include "track.h"
 
 enum {
@@ -1011,6 +1012,7 @@ void scene_enable(SceneCapture *c, bool enable)
             draw_cars_behind(c, enable);
             keep_detail(c, enable);
             track_enable(c->machine, enable);
+            opponents_enable(c->machine, enable);
         }
         return;
     }
@@ -1028,6 +1030,7 @@ void scene_enable(SceneCapture *c, bool enable)
     draw_cars_behind(c, enable);
     keep_detail(c, enable);
     track_enable(c->machine, enable);
+    opponents_enable(c->machine, enable);
 }
 
 void scene_reload(SceneCapture *c)
@@ -1049,6 +1052,7 @@ void scene_reload(SceneCapture *c)
         draw_cars_behind(c, c->active);
         keep_detail(c, c->active);
         track_enable(c->machine, c->active);
+        opponents_enable(c->machine, c->active);
     }
 }
 

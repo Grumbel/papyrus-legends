@@ -33,6 +33,7 @@ docs/REVERSE_ENGINEERING.md the original executables.
 - `scene.c`: captures what the game draws in 3D, and hands scenes to the
   main thread. NASCAR Racing 2 has another 3D engine than the others.
 - `track.c`: chooses the sections of the track that the games draw.
+- `opponents.c`: lets the games draw all cars instead of the nearest few.
 - `car.c`: reads the model of the player's car for the 3D cockpit.
 - `cockpit.c`: the 3D cockpit of the IndyCar games, in metres from the eye.
 - `stockcar.c`: that of the NASCAR games.

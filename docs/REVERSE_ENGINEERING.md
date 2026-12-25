@@ -157,6 +157,30 @@ moves to F9400h. The host remembers where the lists begin. The game draws what
 is ahead first and then what is behind; the renderer swaps them for an eye
 that looks ahead.
 
+### The other cars
+
+For each frame the games copy the cars next to the camera into a list, going
+through the field in both directions until they have enough or one is too far
+away. 5C120h then adds them, sorted by distance, to the objects (at most 200)
+that the sections of the track draw.
+
+| | IndyCar | IndyCar II | NASCAR | NASCAR 2 |
+| --- | --- | --- | --- | --- |
+| Chooses the cars | 2E9F4h | 49AB4h | 49AE4h | 52E38h |
+| Most ahead, 6 | 649E0h | AD55Ch | 9CD14h | E2B91h |
+| Most behind, 3 | 649E4h | AD560h | 9CD18h | E2B95h |
+| Largest distance, 7704C0h (396 m) | 397DDh, 3C560h | 4C64Ah | 540F9h | 54DB9h |
+| The list and its space | 7B75Ch, 33 | D3F58h, 40 | EEFDCh, 40 | 12130Ch, 40 |
+
+The first game has no option for these numbers. The next two copy theirs from
+the options (AC651h and A135Dh) when a session starts, and NASCAR Racing 2 uses
+the options themselves.
+
+With OpenGL, `opponents.c` points the instructions to numbers of the host and
+raises the distance. The lists have space for the whole field. Only NASCAR
+Racing 2 can take a car twice, as it allows for cars up to 6 m on the wrong
+side, so its list moves to FA800h.
+
 ### The player's car
 
 The driver's view leaves the player's car out of the list of cars and only
