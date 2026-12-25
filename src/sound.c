@@ -525,7 +525,8 @@ bool sound_update(Sound *s, uint64_t now)
     s->written = to_samples(now);
     DmaChannel *channel = &s->dma[1];
     double step = 1e9 / s->rate;
-    if (s->dma_active && !s->paused && now - s->dma_time > 200000000)
+    /* The next byte is usually in the future, so do not subtract. */
+    if (s->dma_active && !s->paused && now > s->dma_time + 200000000)
         s->dma_time = now; /* The guest was stopped. */
     while (s->dma_active && !s->paused && !channel->masked && s->dma_time <= now) {
         uint32_t address = (uint32_t)channel->page << 16 | (channel->current_address & 0xffff);
