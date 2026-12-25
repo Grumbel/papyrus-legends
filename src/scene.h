@@ -53,6 +53,7 @@ typedef struct {
     uint8_t color;
     bool sprite;
     bool wheel; /* Of the player, if the car is not drawn. */
+    bool opening; /* The black cover of the player's cockpit. */
 } SceneItem;
 
 /* A tree that gives the parts of the player's car in painter's order. The

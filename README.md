@@ -42,8 +42,12 @@ directions; everything else, such as menus and replays, is on a screen in
 front of you. F11 or the menu recenters the view.
 
 Your car is around you, drawn from the model that the game's replays use.
-That model has no interior, so the dashboard is a flat picture in front of
-a black cockpit.
+That model has no interior, so this program adds one: the instrument panel
+shows the live picture of the original's, the levers follow its settings
+and gear changes, and the mirrors reflect what is behind you, with the
+cars there. Text and messages float above the cockpit. The menu can switch
+to flat mirror glass, which shows a narrower view in its real size, or to
+the original's flat picture of the cockpit.
 
 See [Controls](docs/CONTROLS.md) and the
 [reverse-engineering notes](docs/REVERSE_ENGINEERING.md).

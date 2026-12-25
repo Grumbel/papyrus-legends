@@ -3,10 +3,14 @@
 #ifndef INDY_RENDER_H
 #define INDY_RENDER_H
 
+#include "cockpit.h"
 #include "scene.h"
 
 /* Draws captured scenes with OpenGL. */
 typedef struct {
+    int near_location;
+    bool hole; /* What is added now makes room in the depth buffer. */
+    float near; /* Clip what is closer, in the game's units, unless it is 0. */
     unsigned program, vertex_array, vertex_buffer, white;
     unsigned textures[MAX_TEXTURES];
     uint64_t palettes[MAX_TEXTURES]; /* The colors that each texture was made with. */
@@ -36,9 +40,16 @@ void render_pose(Renderer *r, const Scene *previous, const Scene *current, uint6
 void render_segment(Renderer *r, const SceneCapture *c, const Scene *scene,
                     const SceneSegment *segment, const uint32_t colors[256], const Transform *eye);
 
-/* Draws the player's car around the eye. */
+/* Draws the player's car around the eye, and fills the depth buffer if there
+   is one. Leaves out what is closer than near. If it is open, there is room
+   for the 3D cockpit in the opening. */
 void render_car(Renderer *r, const SceneCapture *c, const Scene *scene, const uint32_t colors[256],
-                const Transform *eye);
+                const Transform *eye, double near, bool open);
+
+/* Draws triangles, or a fan, of the cockpit behind and in front of the car's
+   parts. A texture of 0 is none. The light goes from 0 to 1. */
+void render_cockpit(Renderer *r, const CockpitVertex *vertices, int count, bool fan, unsigned texture,
+                    double units_per_metre, double light, const Transform *eye);
 
 /* Draws a texture on an upright rectangle in front of the camera. Positions
    are forward, left and up in the game's units. */

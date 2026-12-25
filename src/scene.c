@@ -415,6 +415,20 @@ void scene_add_link(SceneCapture *c, int node)
     add_link(c->writing, node);
 }
 
+/* The car's model has a black polygon instead of the cockpit's inside. */
+static bool is_opening(const Scene *s, const SceneItem *item)
+{
+    if (item->texture >= 0 || item->color || item->count != 4)
+        return false;
+    for (int i = 0; i < 4; ++i) {
+        const SceneVertex *v = &s->vertices[item->first + i];
+        if (!(v->x == GAME_OPENING_REAR_X && v->z == GAME_OPENING_REAR_Z) &&
+            !(v->x == GAME_OPENING_FRONT_X && v->z == GAME_OPENING_FRONT_Z))
+            return false;
+    }
+    return true;
+}
+
 int scene_add_car_polygon(SceneCapture *c, uint32_t address, int matrix, uint32_t texture, uint8_t color)
 {
     Scene *s = c->writing;
@@ -425,6 +439,7 @@ int scene_add_car_polygon(SceneCapture *c, uint32_t address, int matrix, uint32_
     item.count = s->vertex_count - item.first;
     if (texture)
         item.texture = find_texture(c, texture, false, false);
+    item.opening = is_opening(s, &item);
     add_car_item(s, item);
     return s->car_item_count - 1;
 }
@@ -527,6 +542,45 @@ bool scene_take(SceneCapture *c)
     return fresh;
 }
 
+/* From the driver's seat the game shows cars behind only in the mirrors of
+   the dashboard. For VR it has to draw them as well. */
+static void draw_cars_behind(SceneCapture *c, bool enable)
+{
+    static const uint8_t original[6] = { 0x0f, 0x83, 0x1b, 0x02, 0x00, 0x00 }; /* jae */
+    /* The registers and arguments are those of the code that the jump skips. */
+    uint8_t code[] = {
+        0x73, 0x01,                   /* jae + 1: behind */
+        0xc3,                         /* ret */
+        0xba, 0x00, 0x00, 0x00, 0x81, /* mov edx,81000000h */
+        0x8b, 0x44, 0x24, 0x2c,       /* mov eax,[esp+2ch] */
+        0x8b, 0x4c, 0x24, 0x08,       /* mov ecx,[esp+8] */
+        0x29, 0xda,                   /* sub edx,ebx */
+        0x8b, 0x1d, 0, 0, 0, 0,       /* mov ebx,[GAME_VIEW_HEADING] */
+        0x01, 0xc2,                   /* add edx,eax */
+        0x8b, 0x44, 0x24, 0x10,       /* mov eax,[esp+10h] */
+        0x53,                         /* push ebx */
+        0x89, 0xfb,                   /* mov ebx,edi */
+        0x8b, 0x00,                   /* mov eax,[eax] */
+        0xe8, 0, 0, 0, 0,             /* call GAME_MIRROR_CAR */
+        0xc3,                         /* ret */
+    };
+    Machine *m = c->machine;
+    uint32_t address = GAME_CAR_BEHIND + IMAGE_DELTA;
+    uint32_t heading = GAME_VIEW_HEADING + IMAGE_DELTA;
+    uint32_t mirror = GAME_MIRROR_CAR + IMAGE_DELTA - (PATCH_ADDRESS + sizeof code - 1);
+    uint32_t distance = PATCH_ADDRESS - (address + 5);
+    uint8_t call[6] = { 0xe8, 0, 0, 0, 0, 0x90 };
+    memcpy(code + 20, &heading, 4);
+    memcpy(code + sizeof code - 5, &mirror, 4);
+    memcpy(call + 1, &distance, 4);
+    if (memcmp(m->memory + address, original, 6) && memcmp(m->memory + address, call, 6))
+        return;
+    memcpy(m->memory + PATCH_ADDRESS, code, sizeof code);
+    memcpy(m->memory + address, enable ? call : original, 6);
+    uc_ctl_remove_cache(m->uc, PATCH_ADDRESS, PATCH_ADDRESS + sizeof code);
+    uc_ctl_remove_cache(m->uc, address, address + 6);
+}
+
 void scene_enable(SceneCapture *c, bool enable)
 {
     Machine *m = c->machine;
@@ -541,6 +595,7 @@ void scene_enable(SceneCapture *c, bool enable)
         uc_ctl_remove_cache(m->uc, address, address + 3);
     }
     c->active = c->wanted = enable;
+    draw_cars_behind(c, enable && c->want_car);
 }
 
 void scene_reload(SceneCapture *c)
@@ -555,6 +610,8 @@ void scene_reload(SceneCapture *c)
     ++c->frame;
     if (wanted != c->active)
         scene_enable(c, wanted);
+    else
+        draw_cars_behind(c, c->active && c->want_car);
 }
 
 bool scene_open(SceneCapture *c, Machine *m)

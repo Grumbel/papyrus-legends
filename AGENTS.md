@@ -28,6 +28,7 @@ docs/REVERSE_ENGINEERING.md the original executable.
 - `scene.c`: captures what the game draws in 3D, and hands scenes to the
   main thread.
 - `car.c`: reads the model of the player's car for VR.
+- `cockpit.c`: the 3D model of the cockpit for VR, in metres from the eye.
 - `render.c`: draws scenes with OpenGL and interpolates motion.
 - `menu.c`: the menu of this program, drawn into a picture. `font.h` is its
   font.

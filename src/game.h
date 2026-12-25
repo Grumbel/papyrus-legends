@@ -17,6 +17,9 @@ enum {
     GAME_DRAW_TEXTURED = 0x57754,
     GAME_DRAW_SPRITE = 0x3fe44,
     GAME_DRAW_COLORED_SPRITE = 0x401ad,
+    GAME_CAR_BEHIND = 0x5c606,     /* Jump that leaves out cars behind the driver. */
+    GAME_MIRROR_CAR = 0x38efc,     /* Draws one in the mirrors of the dashboard. */
+    GAME_VIEW_HEADING = 0xdfabc,
     GAME_SET_VIEW = 0x544d4,
     GAME_PUSH_CAMERA = 0x54ee3,
     GAME_PUSH_OBJECT = 0x54f7f,
@@ -59,6 +62,11 @@ enum {
     GAME_WHEEL_STEER = 0x90fd8,
     GAME_DRIVER = 0x7bd80,           /* Pointer to the player's record. */
     GAME_DRIVER_WHEELS = 0x9b,       /* In it, bits for lost wheels. */
+    /* Corners of the model's cockpit. */
+    GAME_OPENING_REAR_X = 8185,
+    GAME_OPENING_REAR_Z = 3399,
+    GAME_OPENING_FRONT_X = 20178,
+    GAME_OPENING_FRONT_Z = 4999,
     GAME_TEXTURED_DETAIL = 0x74c20,
 
     /* Control settings: device, then key or direction. */

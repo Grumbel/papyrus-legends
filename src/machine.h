@@ -27,6 +27,7 @@ enum {
     GDT_ENTRIES = 1024,
     STUB_ADDRESS = 0xf8000, /* One default handler per vector. */
     STUB_INTERRUPT = 0xfe,
+    PATCH_ADDRESS = 0xf8800, /* Code that the game is patched to call. */
     PSP_ADDRESS = 0x2000,
     ENVIRONMENT_ADDRESS = 0x3000,
     DOS_HEAP_START = 0x10000,

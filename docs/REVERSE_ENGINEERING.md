@@ -123,6 +123,23 @@ wheels, and keeps the BSP tree with its planes. The renderer walks the tree
 for each eye, so the order is right wherever the head is. The helmet, the
 only sprites of the model, is left out.
 
+A black polygon with corners at 8185, +-4346, 3399 and 20178, +-2522, 4999
+closes the cockpit of the model. `cockpit.c` has the inside, made up to fit
+this opening. The car's parts fill a depth buffer in their painter's order,
+and the polygon clears it, so that the inside is visible through the opening
+and hidden by the rest of the car.
+
+The dashboard is the live 2D picture, cut out at x 72 to 246 and y 124 to
+198. All text of the driver's view is above y 117. Each of the three columns
+at x 78, 84 and 91 has eight lights from y 144, 3 apart, for the front and
+rear anti-roll bar and the brake bias. The gear lever covers 250, 163 when it
+leans, and is upright in other gears.
+
+With 91A4Ch set, which is the driver's view, 5C5A8h compares the direction of
+a car with the view's heading. At 90 degrees or more it jumps at 5C606h and
+only draws a small picture in the mirrors (38EFCh). For VR the jump becomes a
+call to code at F8800h that does this and then goes on to draw the car.
+
 ### Files
 
 - `.mip`, textures: from byte 4, threshold, stride, height, number of

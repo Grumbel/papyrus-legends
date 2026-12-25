@@ -949,7 +949,6 @@ static void apply_settings(Window *w)
 {
     Host *h = w->host;
     const Settings *s = &w->settings;
-    w->display->still = !s->smooth;
     if (w->display->has_renderer && h->known)
         h->capture.wanted = s->opengl;
     sound_volume(h->sound, s->volume);
@@ -1373,7 +1372,7 @@ int main(int argc, char **argv)
     if (!h->lock || !h->shot_saved || !h->requested || !scene_open(&h->capture, &h->machine))
         return 1;
     h->capture.want_car = vr != VR_OFF;
-    if (!display_open(d, vr))
+    if (!display_open(d, vr, &w->settings))
         return 1;
     if (h->needs_pad) {
         SDL_VirtualJoystickDesc desc;

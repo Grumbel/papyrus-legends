@@ -16,6 +16,7 @@ struct RenderVertex {
 struct RenderBatch {
     int first, count;
     unsigned texture;
+    bool hole; /* Infinitely far, so that everything drawn later is in front. */
 };
 
 static const char vertex_source[] =
@@ -25,10 +26,13 @@ static const char vertex_source[] =
     "layout(location = 2) in vec4 tint;\n"
     "out vec2 uv;\n"
     "out vec4 shade;\n"
+    "uniform float near;\n"
     "void main() {\n"
     "    uv = coordinates;\n"
     "    shade = tint;\n"
-    "    gl_Position = vec4(position.xy, 0.0, position.z);\n"
+    /* Without near there is neither clipping nor depth. */
+    "    float depth = near > 0.0 ? position.z - 2.0 * near : 0.0;\n"
+    "    gl_Position = vec4(position.xy, depth, position.z);\n"
     "}\n";
 
 static const char fragment_source[] =
@@ -44,6 +48,7 @@ bool render_open(Renderer *r)
     r->program = video_program(vertex_source, fragment_source);
     if (!r->program)
         return false;
+    r->near_location = glGetUniformLocation(r->program, "near");
     glGenVertexArrays(1, &r->vertex_array);
     glBindVertexArray(r->vertex_array);
     glGenBuffers(1, &r->vertex_buffer);
@@ -253,10 +258,10 @@ static void add_triangles(Renderer *r, unsigned texture, const struct RenderVert
 {
     int added = 3 * (count - 2);
     struct RenderBatch *batch = r->batch_count ? &r->batches[r->batch_count - 1] : NULL;
-    if (!batch || batch->texture != texture) {
+    if (!batch || batch->texture != texture || batch->hole != r->hole) {
         r->batches = reserve(r->batches, r->batch_count + 1, &r->batch_space, sizeof *r->batches);
         batch = &r->batches[r->batch_count++];
-        *batch = (struct RenderBatch){ r->vertex_count, 0, texture };
+        *batch = (struct RenderBatch){ r->vertex_count, 0, texture, r->hole };
     }
     r->vertices = reserve(r->vertices, r->vertex_count + added, &r->vertex_space, sizeof *r->vertices);
     for (int i = 2; i < count; ++i) {
@@ -362,6 +367,7 @@ static void flush(Renderer *r)
         return;
     glActiveTexture(GL_TEXTURE0);
     glUseProgram(r->program);
+    glUniform1f(r->near_location, r->near);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glBindVertexArray(r->vertex_array);
@@ -369,8 +375,11 @@ static void flush(Renderer *r)
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)r->vertex_count * sizeof *r->vertices),
                  r->vertices, GL_STREAM_DRAW);
     for (int i = 0; i < r->batch_count; ++i) {
-        glBindTexture(GL_TEXTURE_2D, r->batches[i].texture);
-        glDrawArrays(GL_TRIANGLES, r->batches[i].first, r->batches[i].count);
+        const struct RenderBatch *batch = &r->batches[i];
+        if (r->near > 0 && batch->hole != (i > 0 && r->batches[i - 1].hole))
+            glUniform1f(r->near_location, batch->hole ? r->near * 1e-6f : r->near);
+        glBindTexture(GL_TEXTURE_2D, batch->texture);
+        glDrawArrays(GL_TRIANGLES, batch->first, batch->count);
     }
 }
 
@@ -395,6 +404,7 @@ typedef struct {
     const Scene *scene;
     const Transform *eye;
     double seat[3];     /* The eye in the camera's axes. */
+    bool open;
     int matrix;
     double position[3]; /* The eye in the axes of the matrix. */
 } CarWalk;
@@ -404,7 +414,10 @@ static void add_node(CarWalk *w, int index)
     const Scene *s = w->scene;
     const SceneNode *node = &s->nodes[index];
     if (node->item >= 0) {
-        add_item(w->renderer, w->capture, s, &s->segments[0], &s->car_items[node->item], w->eye);
+        w->renderer->hole = w->open && s->car_items[node->item].opening;
+        add_item(w->renderer, w->capture, s, &s->segments[0], &s->car_items[node->item],
+                 w->eye);
+        w->renderer->hole = false;
         return;
     }
     if (node->matrix != w->matrix) {
@@ -422,17 +435,53 @@ static void add_node(CarWalk *w, int index)
 }
 
 void render_car(Renderer *r, const SceneCapture *c, const Scene *scene, const uint32_t colors[256],
-                const Transform *eye)
+                const Transform *eye, double near, bool open)
 {
     if (scene->car < 0 || !scene->segment_count)
         return;
     set_palette(r, colors);
     r->vertex_count = r->batch_count = 0;
-    CarWalk w = { .renderer = r, .capture = c, .scene = scene, .eye = eye, .matrix = -1 };
+    CarWalk w = { .renderer = r, .capture = c, .scene = scene, .eye = eye, .open = open,
+                  .matrix = -1 };
     Transform seat = transform_inverse(eye);
     memcpy(w.seat, seat.position, sizeof w.seat);
     add_node(&w, scene->car);
+    /* The parts come in painter's order, so the last one is the closest. */
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_ALWAYS);
+    r->near = (float)near;
     flush(r);
+    r->near = 0;
+    glDisable(GL_DEPTH_TEST);
+}
+
+void render_cockpit(Renderer *r, const CockpitVertex *in, int count, bool fan, unsigned texture,
+                    double units, double light, const Transform *eye)
+{
+    uint32_t level = (uint32_t)(SDL_clamp(light, 0.0, 1.0) * 256);
+    struct RenderVertex v[4];
+    r->vertex_count = r->batch_count = 0;
+    for (int i = fan ? 2 : 0; i < count; i += fan ? 1 : 3) {
+        const CockpitVertex *corners[3] = { &in[fan ? 0 : i], &in[fan ? i - 1 : i + 1],
+                                            &in[fan ? i : i + 2] };
+        for (int k = 0; k < 3; ++k) {
+            const CockpitVertex *a = corners[k];
+            v[k] = project(eye, a->position[0] * units, a->position[1] * units, a->position[2] * units);
+            v[k].u = a->u;
+            v[k].v = a->v;
+            v[k].color = a->color;
+            if (level < 256)
+                v[k].color = 0xff000000 | ((a->color & 0xff00ff) * level >> 8 & 0xff00ff) |
+                             ((a->color & 0xff00) * level >> 8 & 0xff00);
+        }
+        add_triangles(r, texture ? texture : r->white, v, 3);
+    }
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    r->near = (float)(0.02 * units);
+    flush(r);
+    r->near = 0;
+    glDisable(GL_DEPTH_TEST);
 }
 
 void render_picture(Renderer *r, unsigned texture, bool bottom_up, double distance, double left,

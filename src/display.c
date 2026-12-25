@@ -6,7 +6,14 @@
 
 #include "game.h"
 
-enum { SCREEN_WIDTH = 1600, SCREEN_HEIGHT = 1200, SAMPLES = 4 };
+enum {
+    SCREEN_WIDTH = 1600,
+    SCREEN_HEIGHT = 1200,
+    SAMPLES = 4,
+    MIRROR_WIDTH = 1024, /* Smoothed by mipmaps. */
+    MIRROR_HEIGHT = 424,
+    PANEL_SCALE = 6,
+};
 
 /* Sizes in the headset, in metres. */
 static const double units_per_metre = GAME_UNITS_PER_INCH / 0.0254;
@@ -15,6 +22,8 @@ static const double screen_distance = 2.5;
 static const double screen_width = 2.8;
 static const double menu_distance = 1.3;
 static const double menu_width = 1.4;
+/* How much of the eye's distance a curved mirror keeps. */
+static const double mirror_curve = 0.36;
 
 static bool open_screen(Display *d)
 {
@@ -40,8 +49,35 @@ static bool open_screen(Display *d)
     return ok;
 }
 
-bool display_open(Display *d, VrMode vr)
+static bool open_cockpit(Display *d)
 {
+    bool ok = true;
+    glGenTextures(2, d->mirror_textures);
+    glGenFramebuffers(2, d->mirror_buffers);
+    for (int i = 0; i < 2; ++i) {
+        glBindTexture(GL_TEXTURE_2D, d->mirror_textures[i]);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, MIRROR_WIDTH, MIRROR_HEIGHT, 0, GL_RGBA,
+                     GL_UNSIGNED_BYTE, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindFramebuffer(GL_FRAMEBUFFER, d->mirror_buffers[i]);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                               d->mirror_textures[i], 0);
+        ok = ok && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glGenTextures(1, &d->panel_texture);
+    glBindTexture(GL_TEXTURE_2D, d->panel_texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return ok;
+}
+
+bool display_open(Display *d, VrMode vr, const Settings *settings)
+{
+    d->settings = settings;
     if (vr == VR_HEADSET)
         vr_preload();
     /* The eyes are smoothed on their own and cannot be copied to a
@@ -49,7 +85,7 @@ bool display_open(Display *d, VrMode vr)
     d->has_renderer = video_open(&d->video, vr == VR_OFF ? SAMPLES : 0) && render_open(&d->renderer);
     if (vr == VR_OFF)
         return true;
-    if (!d->has_renderer || !open_screen(d)) {
+    if (!d->has_renderer || !open_screen(d) || !open_cockpit(d)) {
         SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "VR needs OpenGL 3.3");
         return false;
     }
@@ -67,6 +103,7 @@ void display_close(Display *d)
 {
     vr_close(d->vr);
     render_close(&d->renderer);
+    cockpit_close(&d->cockpit);
     video_close(&d->video);
 }
 
@@ -117,8 +154,9 @@ static Transform eye_transform(const VrEye *e)
     return t;
 }
 
-/* The dashboard and text at the place where the game's view has them. */
-static void draw_cockpit(Display *d, const Scene *scene, const Transform *eye)
+/* The dashboard and text in the direction where the game's view has them. */
+static void draw_picture(Display *d, const Scene *scene, const uint8_t *screen, double metres,
+                         const Transform *eye)
 {
     const SceneSegment *segment = &scene->segments[0];
     if (!segment->count || !segment->width || !segment->height)
@@ -127,12 +165,12 @@ static void draw_cockpit(Display *d, const Scene *scene, const Transform *eye)
     while (scene->matrices[root].parent >= 0)
         root = scene->matrices[root].parent;
     const double *zoom = scene->matrices[root].base.rotation;
-    double distance = cockpit_distance * units_per_metre;
+    double distance = metres * units_per_metre;
     double x0 = -2.0 * segment->x / segment->width - 1;
     double x1 = x0 + 2.0 * VGA_WIDTH / segment->width;
     double y0 = 1 + 2.0 * segment->y / segment->height;
     double y1 = y0 - 2.0 * VGA_HEIGHT / segment->height;
-    unsigned texture = video_upload(&d->video, scene->screen, KEY_COLOR);
+    unsigned texture = video_upload(&d->video, screen, KEY_COLOR);
     render_picture(&d->renderer, texture, false, distance,
                    -(x0 * zoom[0] + zoom[3]) * distance / zoom[4],
                    (y0 * zoom[0] - zoom[6]) * distance / zoom[8],
@@ -140,10 +178,133 @@ static void draw_cockpit(Display *d, const Scene *scene, const Transform *eye)
                    (y1 * zoom[0] - zoom[6]) * distance / zoom[8], eye);
 }
 
+/* The part above the dashboard: text, messages and sparks. */
+static void draw_text(Display *d, const Scene *scene, const Transform *eye)
+{
+    static uint8_t picture[VGA_PIXELS];
+    memset(picture, KEY_COLOR, sizeof picture);
+    for (int i = 0; i < TEXT_HEIGHT * VGA_WIDTH; ++i) {
+        /* The edge of the windscreen is a line of one pixel. */
+        bool line = i >= (TEXT_HEIGHT - 12) * VGA_WIDTH && (scene->screen[i - VGA_WIDTH] == KEY_COLOR ||
+                                                        scene->screen[i + VGA_WIDTH] == KEY_COLOR);
+        if (!line)
+            picture[i] = scene->screen[i];
+    }
+    draw_picture(d, scene, picture, d->settings->vr_text / 100.0, eye);
+}
+
+static void prepare_cockpit(Display *d, const Scene *scene)
+{
+    static uint32_t pixels[PANEL_WIDTH * PANEL_SCALE * PANEL_HEIGHT * PANEL_SCALE];
+    const uint32_t *colors = d->video.colors;
+    uint32_t brightest = 0;
+    for (int i = 0; i < 256; ++i)
+        for (int k = 0; k < 24; k += 8)
+            brightest = SDL_max(brightest, colors[i] >> k & 0xff);
+    d->light = brightest / 255.0;
+    cockpit_update(&d->cockpit, scene->screen, colors);
+
+    bool changed = false;
+    for (int y = 0; y < PANEL_HEIGHT; ++y) {
+        const uint8_t *row = scene->screen + (PANEL_Y + y) * VGA_WIDTH + PANEL_X;
+        for (int x = 0; x < PANEL_WIDTH; ++x) {
+            uint32_t color = colors[row[x]];
+            changed |= d->panel[y * PANEL_WIDTH + x] != color;
+            d->panel[y * PANEL_WIDTH + x] = color;
+        }
+    }
+    if (!changed)
+        return;
+    /* Larger, so that filtering keeps the edges of pixels. */
+    for (int y = 0; y < PANEL_HEIGHT * PANEL_SCALE; ++y)
+        for (int x = 0; x < PANEL_WIDTH * PANEL_SCALE; ++x)
+            pixels[y * PANEL_WIDTH * PANEL_SCALE + x] =
+                d->panel[y / PANEL_SCALE * PANEL_WIDTH + x / PANEL_SCALE];
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, d->panel_texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, PANEL_WIDTH * PANEL_SCALE, PANEL_HEIGHT * PANEL_SCALE, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    glGenerateMipmap(GL_TEXTURE_2D);
+}
+
+/* The glass as a window for the eye's mirror image behind it. Returns the
+   distance from that eye to the glass, or 0 if the glass is not visible. */
+static double mirror_transform(const Mirror *m, const Transform *eye, double curve, Transform *out)
+{
+    Transform seat = transform_inverse(eye);
+    double from[3], distance = 0;
+    for (int i = 0; i < 3; ++i) {
+        from[i] = seat.position[i] - m->center[i] * units_per_metre;
+        distance += from[i] * m->normal[i];
+    }
+    if (distance <= 0)
+        return 0;
+    /* A curved mirror shows a wider view, like a flat one closer by. */
+    for (int i = 0; i < 3; ++i)
+        from[i] = (from[i] - 2 * distance * m->normal[i]) * curve;
+    distance *= curve;
+    const double *axes[2] = { m->left, m->up };
+    const double sizes[2] = { m->half_width * units_per_metre, m->half_height * units_per_metre };
+    for (int k = 0; k < 3; ++k)
+        out->rotation[k] = m->normal[k];
+    for (int i = 0; i < 2; ++i) {
+        double shift = 0;
+        for (int k = 0; k < 3; ++k)
+            shift += from[k] * axes[i][k];
+        for (int k = 0; k < 3; ++k)
+            out->rotation[3 * (i + 1) + k] = (axes[i][k] * distance + shift * m->normal[k]) / sizes[i];
+    }
+    for (int i = 0; i < 3; ++i) {
+        out->position[i] = 0;
+        for (int k = 0; k < 3; ++k)
+            out->position[i] -= out->rotation[3 * i + k] * (from[k] + m->center[k] * units_per_metre);
+    }
+    return distance;
+}
+
+static void draw_mirror(Display *d, const SceneCapture *c, int side, const Transform *eye)
+{
+    const Scene *scene = c->current;
+    Mirror mirror = cockpit_mirror(side);
+    Transform view;
+    double near = mirror_transform(&mirror, eye, d->settings->vr_mirrors ? 1 : mirror_curve, &view);
+    if (near <= 0)
+        return;
+    glBindFramebuffer(GL_FRAMEBUFFER, d->mirror_buffers[side]);
+    glViewport(0, 0, MIRROR_WIDTH, MIRROR_HEIGHT);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    for (int k = 0; k < scene->segment_count; ++k)
+        render_segment(&d->renderer, c, scene, &scene->segments[k], d->video.colors, &view);
+    render_car(&d->renderer, c, scene, d->video.colors, &view, near, false);
+    glBindTexture(GL_TEXTURE_2D, d->mirror_textures[side]);
+    glGenerateMipmap(GL_TEXTURE_2D);
+}
+
+static void draw_cockpit(Display *d, const Transform *eye)
+{
+    const Cockpit *k = &d->cockpit;
+    Renderer *r = &d->renderer;
+    render_cockpit(r, k->solid, k->solid_count, false, 0, units_per_metre, d->light, eye);
+    render_cockpit(r, k->panel, k->panel_count, false, d->panel_texture, units_per_metre, 1, eye);
+    for (int side = 0; side < 2; ++side) {
+        Mirror mirror = cockpit_mirror(side);
+        CockpitVertex corners[MIRROR_CORNERS];
+        Transform view;
+        cockpit_glass(&mirror, corners);
+        if (mirror_transform(&mirror, eye, 1, &view) > 0)
+            render_cockpit(r, corners, MIRROR_CORNERS, true, d->mirror_textures[side], units_per_metre,
+                           0.94, eye);
+    }
+}
+
 static void draw_eyes(Display *d, const SceneCapture *c, const VrEye eyes[2], bool menu)
 {
     const Scene *scene = c->current;
     bool seated = scene->driver && scene->segment_count;
+    bool cockpit = seated && scene->car >= 0 && d->settings->vr_cockpit;
+    if (cockpit)
+        prepare_cockpit(d, scene);
     if (!seated) {
         glBindFramebuffer(GL_FRAMEBUFFER, d->sample_buffer);
         glClearColor(0, 0, 0, 1);
@@ -158,16 +319,23 @@ static void draw_eyes(Display *d, const SceneCapture *c, const VrEye eyes[2], bo
     }
     for (int i = 0; i < 2; ++i) {
         Transform eye = eye_transform(&eyes[i]);
-        vr_bind_eye(d->vr, i);
         glDisable(GL_DEPTH_TEST);
+        for (int side = 0; side < 2 && cockpit; ++side)
+            draw_mirror(d, c, side, &eye);
+        vr_bind_eye(d->vr, i);
         glEnable(GL_MULTISAMPLE);
         glClearColor(0, 0, 0, 1);
-        glClear(GL_COLOR_BUFFER_BIT);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         if (seated) {
             for (int k = 0; k < scene->segment_count; ++k)
                 render_segment(&d->renderer, c, scene, &scene->segments[k], d->video.colors, &eye);
-            render_car(&d->renderer, c, scene, d->video.colors, &eye);
-            draw_cockpit(d, scene, &eye);
+            render_car(&d->renderer, c, scene, d->video.colors, &eye, 0.02 * units_per_metre, cockpit);
+            if (cockpit) {
+                draw_cockpit(d, &eye);
+                draw_text(d, scene, &eye);
+            } else {
+                draw_picture(d, scene, scene->screen, cockpit_distance, &eye);
+            }
         } else {
             double half = screen_width / 2 * units_per_metre, distance = screen_distance * units_per_metre;
             render_picture(&d->renderer, d->screen_texture, true, distance, half, half * 0.75, -half,
@@ -193,7 +361,7 @@ bool display_draw(Display *d, SceneCapture *c, Menu *menu)
     if (scene) {
         video_palette(&d->video, scene->dac);
         if (d->has_renderer && scene->segment_count)
-            render_pose(&d->renderer, c->previous, scene, d->still ? UINT64_MAX : SDL_GetTicksNS());
+            render_pose(&d->renderer, c->previous, scene, d->settings->smooth ? SDL_GetTicksNS() : UINT64_MAX);
     }
     if (menu && d->video.program && state != VR_SKIP) {
         menu_draw(menu);
