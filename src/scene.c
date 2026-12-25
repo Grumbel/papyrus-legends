@@ -7,6 +7,7 @@
 
 #include "car.h"
 #include "game.h"
+#include "track.h"
 
 enum {
     PORT_FLAT = 0xe0,
@@ -160,6 +161,7 @@ static void clear_view(Scene *s)
     s->car_item_count = s->node_count = s->link_count = 0;
     s->car = -1;
     s->driver = false;
+    s->track_ahead = s->track_behind = s->track_near = 0;
 }
 
 static void copy_view(Scene *to, const Scene *from)
@@ -167,6 +169,10 @@ static void copy_view(Scene *to, const Scene *from)
     clear_view(to);
     to->driver = from->driver;
     to->car = from->car;
+    to->track_ahead = from->track_ahead;
+    to->track_behind = from->track_behind;
+    to->track_near = from->track_near;
+    to->along = from->along;
     to->segment_count = from->segment_count;
     memcpy(to->segments, from->segments, (size_t)from->segment_count * sizeof *to->segments);
     for (int i = 0; i < from->vertex_count; ++i) {
@@ -203,10 +209,10 @@ static uint64_t hash_bytes(const uint8_t *data, size_t size, uint64_t hash)
 }
 
 /* Takes ownership of the pixels. */
-static int store_texture(SceneCapture *c, int width, int height, bool transparent, bool repeat,
-                         uint8_t *pixels)
+static int store_texture(SceneCapture *c, int width, int height, bool transparent, bool repeat_u,
+                         bool repeat_v, uint8_t *pixels)
 {
-    uint64_t hash = hash_bytes(pixels, (size_t)(width * height), (uint64_t)width << 2 | repeat << 1 | transparent);
+    uint64_t hash = hash_bytes(pixels, (size_t)(width * height), (uint64_t)width << 3 | repeat_v << 2 | repeat_u << 1 | transparent);
     for (int i = 0; i < c->texture_count; ++i) {
         const Texture *t = c->textures[i];
         if (t->hash == hash && t->width == width && t->height == height) {
@@ -219,7 +225,7 @@ static int store_texture(SceneCapture *c, int width, int height, bool transparen
         SDL_free(pixels);
         return -1;
     }
-    *t = (Texture){ width, height, transparent, repeat, hash, pixels };
+    *t = (Texture){ width, height, transparent, repeat_u, repeat_v, hash, pixels };
     c->textures[c->texture_count] = t;
     return c->texture_count++;
 }
@@ -230,8 +236,9 @@ static bool readable(uint32_t address, uint64_t size)
 }
 
 /* The first level of a mip map: runtime threshold, stride, height, number
-   of levels, average color, then two masks and a pointer per level. */
-static int load_mip(SceneCapture *c, uint32_t address)
+   of levels, average color, then two masks and a pointer per level. The
+   game wraps u by its mask, but not v. */
+static int load_mip(SceneCapture *c, uint32_t address, bool repeat)
 {
     const Machine *m = c->machine;
     if (!readable(address, 32))
@@ -245,7 +252,7 @@ static int load_mip(SceneCapture *c, uint32_t address)
     if (!copy)
         return -1;
     memcpy(copy, m->memory + pixels, (size_t)width * height);
-    return store_texture(c, (int)width, (int)height, false, false, copy);
+    return store_texture(c, (int)width, (int)height, false, repeat, false, copy);
 }
 
 /* Horizontal runs of one color: row, first and last column, color. The
@@ -270,27 +277,28 @@ static int load_sprite(SceneCapture *c, uint32_t address, bool colored)
         for (int x = r[1]; x <= r[2]; ++x)
             pixels[r[0] * SPRITE_SIZE + x] = color;
     }
-    return store_texture(c, SPRITE_SIZE, SPRITE_SIZE, true, false, pixels);
+    return store_texture(c, SPRITE_SIZE, SPRITE_SIZE, true, false, false, pixels);
 }
 
 /* Looks at the picture again once per frame because the game loads others
    to the same place. Recolored sprites are always looked at. */
-static int find_texture(SceneCapture *c, uint32_t address, bool sprite, bool colored)
+static int find_texture(SceneCapture *c, uint32_t address, bool sprite, bool colored, bool repeat)
 {
+    uint32_t key = address << 1 | repeat;
     struct TextureSlot *slot = NULL;
     if (!colored) {
-        uint32_t at = address * 2654435761u >> 20;
+        uint32_t at = key * 2654435761u >> 20;
         for (int i = 0; i < 16; ++i) {
             slot = &c->slots[(at + (uint32_t)i) % SLOT_COUNT];
-            if (slot->address == address && slot->frame == c->frame)
+            if (slot->address == key && slot->frame == c->frame)
                 return slot->texture;
             if (slot->frame != c->frame)
                 break;
         }
     }
-    int texture = sprite ? load_sprite(c, address, colored) : load_mip(c, address);
+    int texture = sprite ? load_sprite(c, address, colored) : load_mip(c, address, repeat);
     if (slot)
-        *slot = (struct TextureSlot){ address, c->frame, texture };
+        *slot = (struct TextureSlot){ key, c->frame, texture };
     return texture;
 }
 
@@ -304,8 +312,18 @@ static void start_segment(SceneCapture *c, uint32_t view, uint32_t buffer, int l
     Scene *s = c->writing;
     if (c->segment_open && view == c->segment_view)
         return;
+    /* The engine with objects goes back and forth between the view and the
+       mirrors for each car. */
+    for (int i = 0; i < s->segment_count && game_has(GAME_DRAW_POLYGON); ++i)
+        if (c->segment_views[i] == view) {
+            c->segment = i;
+            c->segment_view = view;
+            return;
+        }
     if (s->segment_count == MAX_SEGMENTS)
         return;
+    c->segment = s->segment_count;
+    c->segment_views[c->segment] = view;
     SceneSegment *segment = &s->segments[s->segment_count++];
     /* Views are as large as the back buffer or smaller. */
     int width = c->width, height = c->height;
@@ -432,8 +450,10 @@ static SceneItem *new_item(SceneCapture *c, int matrix)
     Scene *s = c->writing;
     s->items = grow(s->items, s->item_count, &s->item_space, sizeof *s->items);
     SceneItem *item = &s->items[s->item_count++];
-    ++s->segments[s->segment_count - 1].count;
-    *item = (SceneItem){ .first = s->vertex_count, .matrix = matrix, .texture = -1, .wheel = c->wheel };
+    ++s->segments[c->segment].count;
+    *item = (SceneItem){
+        .first = s->vertex_count, .matrix = matrix, .segment = c->segment, .texture = -1, .wheel = c->wheel,
+    };
     return item;
 }
 
@@ -467,6 +487,17 @@ static void add_polygon(SceneCapture *c, uint32_t address)
         return;
     for (uint32_t i = 0; i < count; ++i)
         add_game_vertex(c, load32(m, address + 4 + 4 * i));
+}
+
+/* The texture for the vertices from the given one on. */
+static int find_mip(SceneCapture *c, uint32_t address, int first)
+{
+    const Scene *s = c->writing;
+    float width = readable(address, 8) ? (float)load32(c->machine, address + 4) : 0;
+    bool repeat = false;
+    for (int i = first; i < s->vertex_count; ++i)
+        repeat |= s->vertices[i].u < 0 || s->vertices[i].u > width;
+    return find_texture(c, address, false, false, repeat);
 }
 
 int scene_add_matrix(SceneCapture *c, const SceneMatrix *matrix)
@@ -508,7 +539,7 @@ int scene_add_car_polygon(SceneCapture *c, uint32_t address, int matrix, uint32_
     add_polygon(c, address);
     item.count = s->vertex_count - item.first;
     if (texture)
-        item.texture = find_texture(c, texture, false, false);
+        item.texture = find_mip(c, texture, item.first);
     item.opening = is_opening(s, &item);
     add_car_item(s, item);
     return s->car_item_count - 1;
@@ -516,6 +547,10 @@ int scene_add_car_polygon(SceneCapture *c, uint32_t address, int matrix, uint32_
 
 bool scene_port(SceneCapture *c, unsigned port)
 {
+    if (port == PORT_TRACK) {
+        c->along = track_choose(c->machine);
+        return true;
+    }
     if (port < PORT_FLAT || port > PORT_COLORED_SPRITE)
         return false;
     const Machine *m = c->machine;
@@ -527,7 +562,7 @@ bool scene_port(SceneCapture *c, unsigned port)
     if (port >= PORT_SPRITE) {
         /* Center, height of a texel in the world, picture. */
         item->sprite = true;
-        item->texture = find_texture(c, load32(m, esi + 8), true, port == PORT_COLORED_SPRITE);
+        item->texture = find_texture(c, load32(m, esi + 8), true, port == PORT_COLORED_SPRITE, false);
         add_game_vertex(c, load32(m, esi));
         double scale = (int32_t)load32(m, esi + 4) * ((int32_t)game32(m, GAME_VIEW_SCALE) / 65536.0);
         if (game_has(GAME_VIEW_SIZE))
@@ -536,7 +571,7 @@ bool scene_port(SceneCapture *c, unsigned port)
     } else {
         add_polygon(c, esi);
         if (port == PORT_TEXTURED)
-            item->texture = find_texture(c, game32(m, GAME_TEXTURE), false, false);
+            item->texture = find_mip(c, game32(m, GAME_TEXTURE), item->first);
         else
             item->color = (uint8_t)game32(m, GAME_COLOR);
     }
@@ -614,7 +649,7 @@ static int find_canvas_texture(SceneCapture *c, uint32_t picture, bool repeat)
             else
                 copy[y * width + x] = remap ? m->memory[remap + color] : color;
         }
-    *slot = (struct TextureSlot){ address, c->frame, store_texture(c, (int)width, (int)height, kind & 1, repeat, copy) };
+    *slot = (struct TextureSlot){ address, c->frame, store_texture(c, (int)width, (int)height, kind & 1, repeat, repeat, copy) };
     return slot->texture;
 }
 
@@ -664,7 +699,7 @@ static void add_camera_vertex(SceneCapture *c, const Transform *from_camera, con
 static void add_line(SceneCapture *c, const Transform *to_camera, uint32_t from, uint32_t to)
 {
     const Machine *m = c->machine;
-    const SceneSegment *segment = &c->writing->segments[c->writing->segment_count - 1];
+    const SceneSegment *segment = &c->writing->segments[c->segment];
     double ends[2][3];
     if (!readable(from, 16) || !readable(to, 16))
         return;
@@ -748,6 +783,22 @@ bool scene_port_in(SceneCapture *c, unsigned port, uint32_t *value)
     }
     item->count = c->writing->vertex_count - item->first;
     return true;
+}
+
+void scene_track(SceneCapture *c, uint32_t address)
+{
+    if (!c->active)
+        return;
+    Scene *s = c->writing;
+    if (address == game_at(GAME_TRACK_AHEAD)) {
+        s->track_ahead = s->item_count;
+        s->track_behind = s->track_near = 0;
+        s->along = c->along;
+    } else if (address == game_at(GAME_TRACK_BEHIND)) {
+        s->track_behind = s->item_count;
+    } else {
+        s->track_near = s->item_count;
+    }
 }
 
 /* The bytes at the start of a routine, and the code they lead to. */
@@ -918,6 +969,38 @@ static void draw_cars_behind(SceneCapture *c, bool enable)
     uc_ctl_remove_cache(m->uc, address, address + 6);
 }
 
+/* Models have simpler versions for larger distances, made for 320x200
+   pixels: a wheel has four corners from 14 metres on. Dividing the distance
+   by 16 keeps the better ones for longer. */
+static void keep_detail(SceneCapture *c, bool enable)
+{
+    static const uint8_t lists[2][10] = {
+        { 0xc1, 0xf8, 0x02,   /* sar eax,2 */
+          0xc1, 0xfe, 0x02,   /* sar esi,2 */
+          0x03, 0xc8,         /* add ecx,eax */
+          0x03, 0xce },       /* add ecx,esi */
+        { 0x8d, 0x0c, 0x88,   /* lea ecx,[eax+ecx*4] */
+          0x03, 0xce,         /* add ecx,esi */
+          0xc1, 0xe9, 0x06,   /* shr ecx,6 */
+          0x66, 0x90 },       /* nop */
+    };
+    /* The engine with objects multiplies by three and shifts right by CL. */
+    static const uint8_t objects[2][5] = {
+        { 0xb9, 2, 0, 0, 0 }, /* mov ecx,2 */
+        { 0xb9, 6, 0, 0, 0 }, /* mov ecx,6 */
+    };
+    Machine *m = c->machine;
+    bool has_objects = game_has(GAME_DRAW_POLYGON);
+    const uint8_t *from = has_objects ? objects[!enable] : lists[!enable];
+    const uint8_t *to = has_objects ? objects[enable] : lists[enable];
+    size_t size = has_objects ? sizeof objects[0] : sizeof lists[0];
+    uint32_t address = game_at(GAME_DETAIL);
+    if (memcmp(m->memory + address, from, size))
+        return;
+    memcpy(m->memory + address, to, size);
+    uc_ctl_remove_cache(m->uc, address, address + size);
+}
+
 void scene_enable(SceneCapture *c, bool enable)
 {
     Machine *m = c->machine;
@@ -926,6 +1009,8 @@ void scene_enable(SceneCapture *c, bool enable)
         if (patch_detours(c, enable)) {
             c->active = c->wanted = enable;
             draw_cars_behind(c, enable);
+            keep_detail(c, enable);
+            track_enable(c->machine, enable);
         }
         return;
     }
@@ -941,6 +1026,8 @@ void scene_enable(SceneCapture *c, bool enable)
     }
     c->active = c->wanted = enable;
     draw_cars_behind(c, enable);
+    keep_detail(c, enable);
+    track_enable(c->machine, enable);
 }
 
 void scene_reload(SceneCapture *c)
@@ -958,8 +1045,11 @@ void scene_reload(SceneCapture *c)
     ++c->frame;
     if (wanted != c->active)
         scene_enable(c, wanted);
-    else
+    else {
         draw_cars_behind(c, c->active);
+        keep_detail(c, c->active);
+        track_enable(c->machine, c->active);
+    }
 }
 
 bool scene_open(SceneCapture *c, Machine *m)

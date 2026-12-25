@@ -232,9 +232,8 @@ static unsigned get_texture(Renderer *r, const SceneCapture *c, int index)
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, t->width, t->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     glGenerateMipmap(GL_TEXTURE_2D);
     if (fresh) {
-        int wrap = t->repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE;
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, t->repeat_u ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, t->repeat_v ? GL_REPEAT : GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         if (epoxy_has_gl_extension("GL_EXT_texture_filter_anisotropic"))
@@ -402,8 +401,17 @@ void render_segment(Renderer *r, const SceneCapture *c, const Scene *scene,
     set_palette(r, colors);
     glActiveTexture(GL_TEXTURE0);
     r->vertex_count = r->batch_count = 0;
-    for (int i = 0; i < segment->count; ++i) {
-        const SceneItem *item = &scene->items[segment->first + i];
+    /* The game draws the track ahead and then behind. Where the two meet,
+       what the eye looks at has to be in front of the rest. */
+    int ahead = scene->track_ahead, behind = scene->track_behind, near = scene->track_near;
+    bool swap = scene->along == (!eye || eye->rotation[0] >= 0) && behind >= ahead && near >= behind;
+    for (int i = 0; i < scene->item_count; ++i) {
+        int at = i;
+        if (swap && i >= ahead && i < near)
+            at = i < ahead + near - behind ? i + behind - ahead : i - (near - behind);
+        const SceneItem *item = &scene->items[at];
+        if (&scene->segments[item->segment] != segment)
+            continue;
         /* render_car draws all wheels. */
         if (!eye || !item->wheel || scene->car < 0)
             add_item(r, c, scene, segment, item, eye);

@@ -112,6 +112,51 @@ game's pictures do not use. The host puts the 3D view there, below the 2D
 picture. To interpolate, it matches the transforms of two frames by their
 records and shows the motion from the previous to the current one.
 
+A texture repeats along u, as the mask of its level says, and ends along v.
+Only polygons with u outside of the picture get a repeating copy, so that the
+others keep clean edges.
+
+### Detail
+
+Operation 13 compares the larger of |x|, |y| and |z| plus a quarter of the
+others with the limits of its versions. They suit 320x200: a wheel in IndyCar
+Racing II has 16 corners up to 113750 units (5.8 m), 8 up to 280000 (14 m) and
+then 4. With OpenGL the code at `GAME_DETAIL` divides the distance by 16.
+
+### The track
+
+A track consists of sections of 40 to 60 m on average. Each has 38h bytes:
+
+| Offset | Data |
+| --- | --- |
+| +8h | Four parts with the best version |
+| +18h | Two parts with the next one |
+| +20h | One part with the last one |
+| +28h | Start of the section along the track |
+| +2Ch | Starts of the second to fourth part |
+
+The eight last sections are repeated before the first and the other way
+round. The table of sections by position, in steps of 40000h, starts at +Ch
+of the data that 93D4Ch leads to.
+
+43288h draws the track from the car. It compares the angle between the view
+and the track with 45 and 135 degrees (`cmp` at 432E0h), and adds the parts
+ahead (42540h), behind (42728h) or both to two lists. Ahead there are three
+sections of the last version, two of the next one and three of the best one,
+then the current section. So the road behind the car is missing when looking
+ahead, and the 3D mirrors had nothing to show. 42E5Ch draws the lists from far
+to near. 42FB4h is the same for cameras beside the track, with the versions of
+17 sections in a table at 6BDF4h.
+
+With OpenGL, `track.c` replaces the comparison with a jump to code at F9000h,
+which adds parts from a list of the host: up to 24 sections on each side,
+eight of them in the best version. Where the track comes back towards the car
+the order along it is wrong, so sections beyond the game's eight end there.
+The space for the notes on each part (493084h) is only enough for 60, so it
+moves to F9400h. The host remembers where the lists begin. The game draws what
+is ahead first and then what is behind; the renderer swaps them for an eye
+that looks ahead.
+
 ### The player's car
 
 The driver's view leaves the player's car out of the list of cars and only
@@ -289,6 +334,12 @@ list. The routines at its end are what the host replaces:
   position at 24h and the parent at 40h. `[17DBF8h]` is the current one and
   `[17DBB0h]` the one for the next push. Vertices have x forward, y left
   and z up at 4, 8 and Ch.
+- 821D0h draws a node that chooses between versions of a model. 82054h works
+  out its value, 3/4 of the distance (`mov ecx,2` before a shift at 820B5h).
+- 450B0h draws the track like in the older games. Its sections are in the
+  list at `[FB580h]` and have their seven parts in the same order.
+- For each car the game goes back and forth between the view and the mirrors,
+  which are other canvases with a camera that looks back.
 - Its pictures use color 3, so the host marks 3D with color 213.
 - The program asks for VESA information (4F00h) and wants a real-mode
   address. It finds files with functions of real-mode DOS (INT 21h, AH=2Fh,

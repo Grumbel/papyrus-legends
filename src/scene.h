@@ -24,7 +24,7 @@ enum {
 typedef struct {
     int width, height;
     bool transparent; /* The key color is not drawn. */
-    bool repeat;
+    bool repeat_u, repeat_v; /* Or the edges continue. */
     uint64_t hash;
     uint8_t *pixels;
 } Texture;
@@ -49,6 +49,7 @@ typedef struct {
 typedef struct {
     int first, count; /* Vertices. A sprite has its center and its scale. */
     int matrix;
+    int segment;
     int texture; /* Or -1 for a flat color. */
     uint8_t color;
     bool sprite;
@@ -69,7 +70,7 @@ typedef struct {
 /* A part of the screen that shows 3D. */
 typedef struct {
     int x, y, width, height;
-    int first, count; /* Items. */
+    int first, count; /* Items. Those of other segments can be between them. */
     Picture background;
 } SceneSegment;
 
@@ -85,6 +86,11 @@ typedef struct {
     SceneItem *items;
     SceneVertex *vertices;
     SceneMatrix *matrices;
+
+    /* The track ahead of the camera, behind it and near it start at these
+       items, or 0. Along is whether the camera looks ahead. */
+    int track_ahead, track_behind, track_near;
+    bool along;
 
     int car; /* Node or -1. */
     int car_item_count, node_count, link_count;
@@ -119,7 +125,10 @@ typedef struct {
     uint32_t next_key;
     bool wheel;
     bool segment_open;
+    bool along; /* The view goes along the track. */
     uint32_t segment_view;
+    int segment;
+    uint32_t segment_views[MAX_SEGMENTS];
 } SceneCapture;
 
 bool scene_open(SceneCapture *c, Machine *m);
@@ -135,6 +144,8 @@ bool scene_port_in(SceneCapture *c, unsigned port, uint32_t *value);
 /* Call at the start of GAME_PUSH_CAMERA and GAME_PUSH_OBJECT and at GAME_PUSHED,
    with the runtime address. */
 void scene_push(SceneCapture *c, uint32_t address);
+/* Call at GAME_TRACK_AHEAD, GAME_TRACK_BEHIND and GAME_TRACK_NEAR. */
+void scene_track(SceneCapture *c, uint32_t address);
 /* Call at GAME_WHEELS_CHOSEN. */
 void scene_driver(SceneCapture *c);
 void scene_view_changed(SceneCapture *c);

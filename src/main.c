@@ -825,6 +825,13 @@ static void on_push(uc_engine *uc, uint64_t address, uint32_t size, void *user)
     scene_push(&((Host *)user)->capture, (uint32_t)address);
 }
 
+static void on_track(uc_engine *uc, uint64_t address, uint32_t size, void *user)
+{
+    (void)uc;
+    (void)size;
+    scene_track(&((Host *)user)->capture, (uint32_t)address);
+}
+
 static void on_wheels(uc_engine *uc, uint64_t address, uint32_t size, void *user)
 {
     (void)uc;
@@ -858,6 +865,9 @@ static void add_game_hooks(Host *h)
     add_game_hook(h, GAME_PUSH_CAMERA, on_push);
     add_game_hook(h, GAME_PUSH_OBJECT, on_push);
     add_game_hook(h, GAME_PUSHED, on_push);
+    add_game_hook(h, GAME_TRACK_AHEAD, on_track);
+    add_game_hook(h, GAME_TRACK_BEHIND, on_track);
+    add_game_hook(h, GAME_TRACK_NEAR, on_track);
 }
 
 static bool add_hooks(Host *h)

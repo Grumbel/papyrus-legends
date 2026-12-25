@@ -302,6 +302,16 @@ static void prepare_cockpit(Display *d, const Scene *scene)
     glGenerateMipmap(GL_TEXTURE_2D);
 }
 
+/* Draws the world for any eye. The game's own mirrors are other segments with
+   cameras of their own, which such an eye must not replace. */
+static void draw_world(Display *d, const SceneCapture *c, const Transform *eye)
+{
+    const Scene *scene = c->current;
+    for (int k = 0; k < scene->segment_count; ++k)
+        if (scene->segments[k].width == scene->segments[0].width)
+            render_segment(&d->renderer, c, scene, &scene->segments[k], d->video.colors, eye);
+}
+
 /* The glass as a window for the eye's mirror image behind it. Returns the
    distance from that eye to the glass, or 0 if the glass is not visible. */
 static double mirror_transform(const Mirror *m, const Transform *eye, double curve, Transform *out)
@@ -350,8 +360,7 @@ static void draw_mirror(Display *d, const SceneCapture *c, int side, const Trans
     glViewport(0, 0, MIRROR_WIDTH, MIRROR_HEIGHT);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
-    for (int k = 0; k < scene->segment_count; ++k)
-        render_segment(&d->renderer, c, scene, &scene->segments[k], d->video.colors, &view);
+    draw_world(d, c, &view);
     render_car(&d->renderer, c, scene, d->video.colors, &view, near, false);
     glBindTexture(GL_TEXTURE_2D, d->mirror_textures[side]);
     glGenerateMipmap(GL_TEXTURE_2D);
@@ -384,8 +393,7 @@ static bool can_sit(const Display *d, const Scene *scene)
 static void draw_seat(Display *d, const SceneCapture *c, const Transform *eye, bool cockpit)
 {
     const Scene *scene = c->current;
-    for (int k = 0; k < scene->segment_count; ++k)
-        render_segment(&d->renderer, c, scene, &scene->segments[k], d->video.colors, eye);
+    draw_world(d, c, eye);
     render_car(&d->renderer, c, scene, d->video.colors, eye, 0.02 * units_per_metre, cockpit);
     if (cockpit) {
         draw_cockpit(d, eye);

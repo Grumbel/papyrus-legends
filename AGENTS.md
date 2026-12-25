@@ -32,6 +32,7 @@ docs/REVERSE_ENGINEERING.md the original executables.
 - `svga.c`: the VESA mode of the later games.
 - `scene.c`: captures what the game draws in 3D, and hands scenes to the
   main thread. NASCAR Racing 2 has another 3D engine than the others.
+- `track.c`: chooses the sections of the track that the games draw.
 - `car.c`: reads the model of the player's car for the 3D cockpit.
 - `cockpit.c`: the 3D cockpit of the IndyCar games, in metres from the eye.
 - `stockcar.c`: that of the NASCAR games.

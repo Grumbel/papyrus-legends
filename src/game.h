@@ -35,6 +35,16 @@ typedef enum {
     GAME_PUSH_CAMERA,
     GAME_PUSH_OBJECT,
     GAME_PUSHED,              /* End of both, the matrix is ready. */
+    GAME_DETAIL,              /* Works out the distance that decides on a version of a model. */
+    /* The track, see track.c. */
+    GAME_TRACK_CHOOSE,        /* Compares the view's angle to it with 45 degrees. */
+    GAME_TRACK_RECORDS,       /* Operand with the space for parts to draw. */
+    GAME_TRACK_ADD_AHEAD,     /* Takes a part in EAX. */
+    GAME_TRACK_ADD_BEHIND,
+    GAME_TRACK_CURRENT,       /* Adds the section that the camera is in. */
+    GAME_TRACK_AHEAD,         /* Draws what was added ahead, */
+    GAME_TRACK_BEHIND,        /* behind, */
+    GAME_TRACK_NEAR,          /* and next to the camera. */
     GAME_OBJECT_RETURN,       /* The display list pushes an object. */
     GAME_WHEELS,              /* The driver's view draws the front wheels. */
     GAME_WHEELS_CHOSEN,       /* In it: [esp] is the right one, [esp+4] the left one. If
@@ -57,6 +67,9 @@ typedef enum {
     GAME_COLOR,
     GAME_BACK_BUFFER,
     GAME_TEXTURED_DETAIL,
+
+    GAME_TRACK,               /* Leads to the sections. */
+    GAME_TRACK_VERSIONS,      /* Of 17 sections around the car. */
 
     /* The player's car. Pointers to pointers to display lists. */
     GAME_CAR_MODEL,           /* Or see model_offset. */
@@ -117,6 +130,7 @@ typedef struct {
     struct {
         uint32_t front, rear;
     } wheels[7];
+    uint32_t track_records; /* What is at GAME_TRACK_RECORDS. */
     int behind_skip; /* Length of the jump at GAME_CAR_BEHIND. */
     bool boost_steps; /* Keys for more and less boost, instead of one for each level. */
     int info_boxes; /* On F1 and the next keys. The cursor keys change settings in them. */
