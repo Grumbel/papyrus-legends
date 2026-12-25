@@ -30,6 +30,7 @@ enum {
     STUB_INTERRUPT = 0xfe,
     PATCH_ADDRESS = 0xf8800, /* Code that the game is patched to call. */
     PSP_ADDRESS = 0x2000,
+    REAL_TRANSFER_AREA = 0x80, /* For real mode, in the PSP. */
     ENVIRONMENT_ADDRESS = 0x3000,
     DOS_HEAP_START = 0x10000,
     DOS_HEAP_END = 0x9f000,
@@ -99,7 +100,8 @@ static inline void store16(Machine *m, uint32_t address, uint16_t value)
 }
 
 /* Creates the CPU, descriptor tables, BIOS data area, PSP and stubs. */
-bool machine_init(Machine *m, const char *arguments);
+/* The program is the name of the executable without a directory. */
+bool machine_init(Machine *m, const char *program, const char *arguments);
 void machine_close(Machine *m);
 /* Only while the CPU is stopped. */
 void machine_state(Machine *m, State *state);

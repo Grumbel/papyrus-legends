@@ -1,12 +1,14 @@
 # AGENTS.md
 
-An SDL3 host that runs the DOS versions of IndyCar Racing and
-IndyCar Racing II on Linux through Unicorn. README.md describes its use, and
+An SDL3 host that runs the DOS versions of IndyCar Racing, IndyCar
+Racing II, NASCAR Racing and NASCAR Racing 2 on Linux through Unicorn. README.md describes its use, and
 docs/REVERSE_ENGINEERING.md the original executables.
 
 - The game data is `../IndyCar-Racing_DOS_EN_eXoDOS-Release.zip`. Unpack
   it outside the repository and never commit any of it. The second game is
-  in `../IndyCR2/ICR2`. Test changes with both, and the second also with `-h`.
+  in `../IndyCR2/ICR2`, the others are in `../NASCAR` and
+  `../NASCAR_Racing_2_[Papyrus][1996]`. Test changes with all of them, and
+  the second also with `-h`.
 - Build with `nix build`. `nix develop` has the libraries and Python with
   Capstone and Unicorn for analysis.
 - Test with `--script` (see README.md) and look at the screenshots.
@@ -26,9 +28,9 @@ docs/REVERSE_ENGINEERING.md the original executables.
 - `input.c`: keyboard scan codes.
 - `pad.c`: gamepad driving and button bindings.
 - `game.c`: addresses inside the games and other differences between them.
-- `svga.c`: the VESA mode of the second game.
+- `svga.c`: the VESA mode of the later games.
 - `scene.c`: captures what the game draws in 3D, and hands scenes to the
-  main thread.
+  main thread. NASCAR Racing 2 has another 3D engine than the others.
 - `car.c`: reads the model of the player's car for VR.
 - `cockpit.c`: the 3D model of the cockpit for VR, in metres from the eye.
 - `render.c`: draws scenes with OpenGL and interpolates motion.

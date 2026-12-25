@@ -10,6 +10,7 @@ static const Game games[] = {
     { /* INDYCAR.EXE 1.05, 742377 bytes. */
         .title = "IndyCar Racing",
         .directory = "indycar-racing",
+        .key_color = 3,
         .address = {
             [GAME_CONTROLS] = 0x132bc,
             [GAME_CONTROLS_READ] = 0x139da,
@@ -70,6 +71,7 @@ static const Game games[] = {
             { 0x5c004, { 0x58, 0x5d, 0xc3, 0x66, 0xba, 0xda, 0x03, 0xec } },
         },
         .steer_slot = 0x10,
+        .behind_skip = 0x21b,
         .lost_rear = { 0x9b, 0x20, 0x08 },
         .wheels = {
             { 0xdfb4c, 0xdfb48 }, { 0xdfb24, 0xdfb30 }, { 0xdfb28, 0xdfb34 }, { 0, 0xdfb38 },
@@ -79,6 +81,7 @@ static const Game games[] = {
     { /* INDYCAR.EXE 1.0.1, 1142371 bytes. */
         .title = "IndyCar Racing II",
         .directory = "indycar-racing-2",
+        .key_color = 3,
         .address = {
             [GAME_CONTROLS] = 0x2e6cc,
             [GAME_CONTROLS_READ] = 0x2eea7,
@@ -138,6 +141,7 @@ static const Game games[] = {
         .model_offset = 0x54,
         .spin_offset = 0x44,
         .speed_offset = 0xe0,
+        .behind_skip = 0x1d2,
         .lost_rear = { 0xc4, 0x30, 0xc0 },
         .wheels = {
             { 0xc5a84, 0xc5a94 }, { 0xc5aa0, 0xc5ab4 }, { 0xc5a88, 0xc5a98 },
@@ -146,6 +150,105 @@ static const Game games[] = {
         .boost_steps = true,
         .text_height = 98,
         .panel = 1,
+    },
+    { /* NASCAR.EXE 1.2, 998751 bytes. */
+        .title = "NASCAR Racing",
+        .directory = "nascar-racing",
+        .key_color = 3,
+        .address = {
+            [GAME_CONTROLS] = 0x6f894,
+            [GAME_CONTROLS_READ] = 0x6fe9a,
+            [GAME_FLIPPED] = 0x1f943,
+            [GAME_FLIPPED_SVGA] = 0x1fa14,
+            [GAME_DRAW_FLAT] = 0x17210,
+            [GAME_DRAW_TEXTURED] = 0x16030,
+            [GAME_DRAW_SPRITE] = 0x18034,
+            [GAME_DRAW_COLORED_SPRITE] = 0x183a9,
+            [GAME_CAR_BEHIND] = 0x3e824,
+            [GAME_SET_VIEW] = 0x22038,
+            [GAME_PUSH_CAMERA] = 0x1d2e3,
+            [GAME_PUSH_OBJECT] = 0x1d37f,
+            [GAME_PUSHED] = 0x1d4da,
+            [GAME_OBJECT_RETURN] = 0x1839b,
+            [GAME_WHEELS_CHOSEN] = 0x55fec,
+            [GAME_REMAP] = 0x96dac,
+            [GAME_VIEW_LEFT] = 0xdb560,
+            [GAME_VIEW_TOP] = 0xdb55c,
+            [GAME_VIEW_RIGHT] = 0xdb53c,
+            [GAME_VIEW_BOTTOM] = 0xdb538,
+            [GAME_VIEW_SCALE] = 0xdb548,
+            [GAME_VIEW_SIZE] = 0x993fc,
+            [GAME_VIEW] = 0xdb544,
+            [GAME_MATRIX_RECORD] = 0xd7368,
+            [GAME_MATRIX] = 0xd736c,
+            [GAME_MATRIX_POSITION] = 0xd7390,
+            [GAME_TEXTURE] = 0xb6fa4,
+            [GAME_COLOR] = 0xda540,
+            [GAME_BACK_BUFFER] = 0xda560,
+            [GAME_TEXTURED_DETAIL] = 0x96eac,
+            [GAME_DRIVER] = 0xf47b0,
+            [GAME_STEER_DEVICE] = 0xa139c,
+            [GAME_THROTTLE_DEVICE] = 0xa13a8,
+            [GAME_STEER_DIGITAL] = 0xa16f4,
+            [GAME_THROTTLE_DIGITAL] = 0xa16f8,
+            [GAME_SHIFT_UP] = 0xf74b4,
+            [GAME_SHIFT_DOWN] = 0xf74c0,
+            [GAME_PAUSED] = 0x9da6c,
+        },
+        .marks = {
+            { 0x6f894, { 0x53, 0x51, 0x52, 0x56, 0x57, 0x55, 0x83, 0xec } },
+            { 0x6fe9a, { 0x31, 0xd2, 0x8b, 0x2d, 0x28, 0x13, 0x4a, 0x00 } },
+            { 0x1f940, { 0x59, 0x5b, 0x58, 0x5d, 0xc3, 0x55, 0x50, 0x53 } },
+        },
+        .steer_slot = 0x14,
+        .brake_in_esi = true,
+        .speed_offset = 0xe0,
+        .behind_skip = 0x18f,
+        .info_boxes = 9,
+    },
+    { /* NASCAR2.EXE 1.00(5), 1364843 bytes. */
+        .title = "NASCAR Racing 2",
+        .directory = "nascar-racing-2",
+        .key_color = 213,
+        .address = {
+            [GAME_CONTROLS] = 0x3d818,
+            [GAME_CONTROLS_READ] = 0x3de78,
+            [GAME_FLIPPED_SVGA] = 0x9bae4,
+            [GAME_DRAW_POLYGON] = 0x92818,
+            [GAME_DRAW_LINE] = 0x92c08,
+            [GAME_DRAW_FACING] = 0x92b38,
+            [GAME_DISPLAY] = 0x134294,
+            [GAME_FREE_MATRIX] = 0x17dbb0,
+            [GAME_CAR_BEHIND] = 0x4a45c,
+            [GAME_SET_VIEW] = 0x83e1c,
+            [GAME_PUSH_CAMERA] = 0x913ec,
+            [GAME_PUSH_OBJECT] = 0x91618,
+            [GAME_OBJECT_RETURN] = 0x701e2,
+            [GAME_WHEELS_CHOSEN] = 0x49188,
+            [GAME_VIEW] = 0x13cb9c,
+            [GAME_MATRIX_RECORD] = 0x17dbf8,
+            [GAME_TEXTURE] = 0x12f480,
+            [GAME_REMAP] = 0x12f514,
+            [GAME_DRIVER] = 0x11bb68,
+            [GAME_STEER_DEVICE] = 0xe2370,
+            [GAME_THROTTLE_DEVICE] = 0xe237c,
+            [GAME_STEER_DIGITAL] = 0xfae6c,
+            [GAME_THROTTLE_DIGITAL] = 0xfae70,
+            [GAME_SHIFT_UP] = 0xfae50,
+            [GAME_SHIFT_DOWN] = 0xfae54,
+            [GAME_MOUSE_X] = 0x18a0b4,
+            [GAME_MOUSE_Y] = 0x18a0b8,
+            [GAME_PAUSED] = 0x1142dc,
+        },
+        .marks = {
+            { 0x3d818, { 0x53, 0x51, 0x52, 0x56, 0x57, 0x55, 0x83, 0xec } },
+            { 0x3de78, { 0x31, 0xed, 0x89, 0x2d, 0x74, 0xae, 0x4f, 0x00 } },
+            { 0x9bae4, { 0x5d, 0x5f, 0x5e, 0x59, 0x5b, 0xc3, 0x8b, 0xc0 } },
+        },
+        .steer_slot = 0x18,
+        .speed_offset = 0xe0,
+        .behind_skip = 0x93,
+        .info_boxes = 9,
     },
 };
 
@@ -162,6 +265,11 @@ void game_find(const Machine *m)
     }
 }
 
+bool game_has_3d(void)
+{
+    return game_has(GAME_DRAW_FLAT) || game_has(GAME_DRAW_POLYGON);
+}
+
 bool game_paused(const Machine *m)
 {
     return m->memory[game_at(GAME_PAUSED)];
@@ -171,6 +279,8 @@ int game_speed(const Machine *m)
 {
     if (game_has(GAME_SPEED))
         return (int)game32(m, GAME_SPEED);
+    if (!game_has(GAME_DRIVER))
+        return 0;
     uint32_t driver = game32(m, GAME_DRIVER);
     if (driver > MEMORY_SIZE - 0x200)
         return 0;

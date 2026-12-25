@@ -8,7 +8,16 @@
 #include "car.h"
 #include "game.h"
 
-enum { PORT_FLAT = 0xe0, PORT_TEXTURED, PORT_SPRITE, PORT_COLORED_SPRITE, SLOT_COUNT = 4096 };
+enum {
+    PORT_FLAT = 0xe0,
+    PORT_TEXTURED,
+    PORT_SPRITE,
+    PORT_COLORED_SPRITE,
+    PORT_POLYGON,
+    PORT_LINE,
+    PORT_FACING,
+    SLOT_COUNT = 4096,
+};
 
 /* Remembers which copy belongs to a picture in guest memory. */
 struct TextureSlot {
@@ -26,6 +35,20 @@ static const struct {
     { GAME_DRAW_SPRITE, { 0xad, 0x56, 0xe8 }, { 0xe6, PORT_SPRITE, 0xc3 } },
     { GAME_DRAW_COLORED_SPRITE, { 0xad, 0x56, 0xe8 }, { 0xe6, PORT_COLORED_SPRITE, 0xc3 } },
 };
+
+/* The engine with objects also draws pictures that are not on the screen,
+   like the car in the garage. Its routines ask whether to go on. */
+static const struct {
+    GameAddress place;
+    uint8_t port, size, original[6];
+    uint8_t arguments; /* Bytes that it takes from the stack. */
+} detours[] = {
+    { GAME_DRAW_POLYGON, PORT_POLYGON, 6, { 0x56, 0x57, 0x55, 0x83, 0xec, 0x28 }, 8 },
+    { GAME_DRAW_LINE, PORT_LINE, 5, { 0x56, 0x57, 0x55, 0x89, 0xe5 }, 0 },
+    { GAME_DRAW_FACING, PORT_FACING, 6, { 0x56, 0x57, 0x55, 0x83, 0xec, 0x0c }, 4 },
+};
+
+enum { DETOUR_ADDRESS = PATCH_ADDRESS + 0x80, DETOUR_SIZE = 32 };
 
 static void patch_bytes(size_t index, bool replacement, uint8_t out[3])
 {
@@ -180,9 +203,10 @@ static uint64_t hash_bytes(const uint8_t *data, size_t size, uint64_t hash)
 }
 
 /* Takes ownership of the pixels. */
-static int store_texture(SceneCapture *c, int width, int height, bool transparent, uint8_t *pixels)
+static int store_texture(SceneCapture *c, int width, int height, bool transparent, bool repeat,
+                         uint8_t *pixels)
 {
-    uint64_t hash = hash_bytes(pixels, (size_t)(width * height), (uint64_t)width << 1 | transparent);
+    uint64_t hash = hash_bytes(pixels, (size_t)(width * height), (uint64_t)width << 2 | repeat << 1 | transparent);
     for (int i = 0; i < c->texture_count; ++i) {
         const Texture *t = c->textures[i];
         if (t->hash == hash && t->width == width && t->height == height) {
@@ -195,7 +219,7 @@ static int store_texture(SceneCapture *c, int width, int height, bool transparen
         SDL_free(pixels);
         return -1;
     }
-    *t = (Texture){ width, height, transparent, hash, pixels };
+    *t = (Texture){ width, height, transparent, repeat, hash, pixels };
     c->textures[c->texture_count] = t;
     return c->texture_count++;
 }
@@ -221,7 +245,7 @@ static int load_mip(SceneCapture *c, uint32_t address)
     if (!copy)
         return -1;
     memcpy(copy, m->memory + pixels, (size_t)width * height);
-    return store_texture(c, (int)width, (int)height, false, copy);
+    return store_texture(c, (int)width, (int)height, false, false, copy);
 }
 
 /* Horizontal runs of one color: row, first and last column, color. The
@@ -236,7 +260,7 @@ static int load_sprite(SceneCapture *c, uint32_t address, bool colored)
     uint8_t *pixels = SDL_malloc(SPRITE_SIZE * SPRITE_SIZE);
     if (!pixels)
         return -1;
-    memset(pixels, KEY_COLOR, SPRITE_SIZE * SPRITE_SIZE);
+    memset(pixels, game->key_color, SPRITE_SIZE * SPRITE_SIZE);
     for (int last = 0; readable(run, 4); run += 4) {
         const uint8_t *r = m->memory + run;
         if (r[0] < last || r[0] >= bottom)
@@ -246,7 +270,7 @@ static int load_sprite(SceneCapture *c, uint32_t address, bool colored)
         for (int x = r[1]; x <= r[2]; ++x)
             pixels[r[0] * SPRITE_SIZE + x] = color;
     }
-    return store_texture(c, SPRITE_SIZE, SPRITE_SIZE, true, pixels);
+    return store_texture(c, SPRITE_SIZE, SPRITE_SIZE, true, false, pixels);
 }
 
 /* Looks at the picture again once per frame because the game loads others
@@ -272,37 +296,44 @@ static int find_texture(SceneCapture *c, uint32_t address, bool sprite, bool col
 
 /* Capturing */
 
-static void open_segment(SceneCapture *c)
+/* The view tells segments apart. */
+static void start_segment(SceneCapture *c, uint32_t view, uint32_t buffer, int left, int top, int right,
+                          int bottom)
 {
     const Machine *m = c->machine;
     Scene *s = c->writing;
-    uint32_t view = game32(m, GAME_VIEW);
     if (c->segment_open && view == c->segment_view)
         return;
     if (s->segment_count == MAX_SEGMENTS)
         return;
     SceneSegment *segment = &s->segments[s->segment_count++];
     /* Views are as large as the back buffer or smaller. */
-    int right = (int)game32(m, GAME_VIEW_RIGHT) + 1, bottom = (int)game32(m, GAME_VIEW_BOTTOM) + 1;
     int width = c->width, height = c->height;
-    segment->x = SDL_clamp((int)game32(m, GAME_VIEW_LEFT), 0, width);
-    segment->y = SDL_clamp((int)game32(m, GAME_VIEW_TOP), 0, height);
+    segment->x = SDL_clamp(left, 0, width);
+    segment->y = SDL_clamp(top, 0, height);
     segment->width = SDL_clamp(right, segment->x, width) - segment->x;
     segment->height = SDL_clamp(bottom, segment->y, height) - segment->y;
     segment->first = s->item_count;
     segment->count = 0;
 
-    uint32_t buffer = game32(m, GAME_BACK_BUFFER);
     segment->background.width = width;
     segment->background.height = height;
     if (readable(buffer, (uint64_t)(width * height))) {
         uint8_t *pixels = m->memory + buffer;
         memcpy(segment->background.pixels, pixels, (size_t)(width * height));
         for (int y = 0; y < segment->height; ++y)
-            memset(pixels + (segment->y + y) * width + segment->x, KEY_COLOR, (size_t)segment->width);
+            memset(pixels + (segment->y + y) * width + segment->x, game->key_color, (size_t)segment->width);
     }
     c->segment_open = true;
     c->segment_view = view;
+}
+
+static void open_segment(SceneCapture *c)
+{
+    const Machine *m = c->machine;
+    start_segment(c, game32(m, GAME_VIEW), game32(m, GAME_BACK_BUFFER), (int)game32(m, GAME_VIEW_LEFT),
+                  (int)game32(m, GAME_VIEW_TOP), (int)game32(m, GAME_VIEW_RIGHT) + 1,
+                  (int)game32(m, GAME_VIEW_BOTTOM) + 1);
 }
 
 /* The view's own matrix scales the axes. Its other elements shift the center. */
@@ -310,6 +341,21 @@ Transform scene_view_base(const Machine *m)
 {
     uint32_t base = load32(m, game32(m, GAME_VIEW) + 0x20);
     return base >= IMAGE_DELTA ? load_transform(m, base, 0) : (Transform){ 0 };
+}
+
+/* Remembers what a record holds. */
+static void set_record(SceneCapture *c, uint32_t record, uint32_t key, int matrix)
+{
+    int slot = 0;
+    while (slot < c->record_count && c->records[slot].record != record)
+        ++slot;
+    if (slot == (int)SDL_arraysize(c->records))
+        slot = 0;
+    else if (slot == c->record_count)
+        ++c->record_count;
+    c->records[slot].record = record;
+    c->records[slot].key = key;
+    c->records[slot].matrix = matrix;
 }
 
 static int record_matrix(SceneCapture *c, uint32_t record, uint32_t key, int parent)
@@ -322,15 +368,7 @@ static int record_matrix(SceneCapture *c, uint32_t record, uint32_t key, int par
     };
     matrix.base = scene_view_base(m);
     int index = add_matrix(c->writing, matrix);
-    int slot = 0;
-    while (slot < c->record_count && c->records[slot].record != record)
-        ++slot;
-    if (slot == (int)SDL_arraysize(c->records))
-        slot = 0;
-    else if (slot == c->record_count)
-        ++c->record_count;
-    c->records[slot].record = record;
-    c->records[slot].matrix = index;
+    set_record(c, record, key, index);
     return index;
 }
 
@@ -357,6 +395,14 @@ void scene_push(SceneCapture *c, uint32_t address)
     }
     uc_reg_read(m->uc, UC_X86_REG_ESP, &esp);
     uint32_t caller = load32(m, esp);
+    if (game_has(GAME_DRAW_POLYGON)) {
+        /* The matrix is read from the record when something uses it. */
+        uint32_t node = caller, camera = address == game_at(GAME_PUSH_CAMERA);
+        if (caller == game_at(GAME_OBJECT_RETURN))
+            uc_reg_read(m->uc, UC_X86_REG_ESI, &node);
+        set_record(c, game32(m, GAME_FREE_MATRIX), node << 1 | camera, -1);
+        return;
+    }
     c->wheel = caller >= game_at(GAME_WHEELS) && caller < game_at(GAME_WHEELS_END);
     if (address == game_at(GAME_PUSH_CAMERA))
         c->next_key = caller << 1 | 1;
@@ -372,7 +418,7 @@ void scene_driver(SceneCapture *c)
     uint32_t esp;
     uc_reg_read(m->uc, UC_X86_REG_ESP, &esp);
     c->writing->driver = true;
-    if (c->want_car && c->writing->car < 0)
+    if (c->want_car && game_has(GAME_WHEELS) && c->writing->car < 0)
         car_capture(c, load32(m, esp + 4), load32(m, esp));
 }
 
@@ -381,21 +427,26 @@ void scene_view_changed(SceneCapture *c)
     c->record_count = 0;
 }
 
-static SceneItem *add_item(SceneCapture *c)
+static SceneItem *new_item(SceneCapture *c, int matrix)
 {
     Scene *s = c->writing;
-    open_segment(c);
-    if (!s->segment_count)
-        return NULL;
-    uint32_t record = game32(c->machine, GAME_MATRIX_RECORD);
-    int matrix = find_record(c, record);
-    if (matrix < 0)
-        matrix = record_matrix(c, record, 1, -1);
     s->items = grow(s->items, s->item_count, &s->item_space, sizeof *s->items);
     SceneItem *item = &s->items[s->item_count++];
     ++s->segments[s->segment_count - 1].count;
     *item = (SceneItem){ .first = s->vertex_count, .matrix = matrix, .texture = -1, .wheel = c->wheel };
     return item;
+}
+
+static SceneItem *add_item(SceneCapture *c)
+{
+    open_segment(c);
+    if (!c->writing->segment_count)
+        return NULL;
+    uint32_t record = game32(c->machine, GAME_MATRIX_RECORD);
+    int matrix = find_record(c, record);
+    if (matrix < 0)
+        matrix = record_matrix(c, record, 1, -1);
+    return new_item(c, matrix);
 }
 
 static void add_game_vertex(SceneCapture *c, uint32_t address)
@@ -493,6 +544,260 @@ bool scene_port(SceneCapture *c, unsigned port)
     return true;
 }
 
+/* The engine with objects */
+
+/* The matrix of a record and those it depends on. A record has nine 16.16
+   numbers, a position, that of the camera and at 40h its parent, which is
+   0 for the one that only has the zoom of the view. */
+static int object_matrix(SceneCapture *c, uint32_t record, int depth)
+{
+    const Machine *m = c->machine;
+    if (!readable(record, 0x44) || depth > 16)
+        return -1;
+    int known = find_record(c, record);
+    if (known >= 0)
+        return known;
+    uint32_t key = 1, parent = load32(m, record + 0x40), root = record;
+    for (int i = 0; i < c->record_count; ++i)
+        if (c->records[i].record == record)
+            key = c->records[i].key;
+    SceneMatrix matrix = {
+        .to_camera = load_transform(m, record, record + 0x24),
+        .parent = -1,
+    };
+    if (parent && readable(parent, 0x44) && load32(m, parent + 0x40))
+        matrix.parent = object_matrix(c, parent, depth + 1);
+    /* Only a matrix without a parent can be a camera. */
+    matrix.key = matrix.parent < 0 ? key | 1 : key & ~1u;
+    for (int i = 0; i < 16 && readable(root, 0x44) && load32(m, root + 0x40); ++i)
+        root = load32(m, root + 0x40);
+    if (readable(root, 0x44))
+        matrix.base = load_transform(m, root, 0);
+    int index = add_matrix(c->writing, matrix);
+    set_record(c, record, key, index);
+    return index;
+}
+
+/* The size of a picture is a power of two. It has the logarithms at 4 and
+   8 and a canvas at 19h. */
+static int find_canvas_texture(SceneCapture *c, uint32_t picture, bool repeat)
+{
+    const Machine *m = c->machine;
+    if (!readable(picture, 0x30))
+        return -1;
+    uint32_t width = 1u << (load32(m, picture + 4) & 15), height = 1u << (load32(m, picture + 8) & 15);
+    uint32_t canvas = picture + 0x19, stride = load32(m, canvas + 9), pixels = load32(m, canvas + 0x11);
+    /* The kind of canvas: 1 if color 0 is transparent, 2 if the colors do
+       not go through a table. */
+    uint8_t kind = m->memory[canvas];
+    uint32_t remap = kind & 2 ? 0 : game32(m, GAME_REMAP);
+    if (width > 1024 || height > 1024 || stride > 4096 || !readable(remap, 256) ||
+        !readable(pixels, (uint64_t)stride * height))
+        return -1;
+    uint32_t address = (picture + remap * 31) << 1 | repeat, at = address * 2654435761u >> 20;
+    struct TextureSlot *slot = NULL;
+    for (int i = 0; i < 16; ++i) {
+        slot = &c->slots[(at + (uint32_t)i) % SLOT_COUNT];
+        if (slot->address == address && slot->frame == c->frame)
+            return slot->texture;
+        if (slot->frame != c->frame)
+            break;
+    }
+    uint8_t *copy = SDL_malloc((size_t)width * height);
+    if (!copy)
+        return -1;
+    for (uint32_t y = 0; y < height; ++y)
+        for (uint32_t x = 0; x < width; ++x) {
+            uint8_t color = m->memory[pixels + y * stride + x];
+            if (kind & 1 && !color)
+                copy[y * width + x] = game->key_color;
+            else
+                copy[y * width + x] = remap ? m->memory[remap + color] : color;
+        }
+    *slot = (struct TextureSlot){ address, c->frame, store_texture(c, (int)width, (int)height, kind & 1, repeat, copy) };
+    return slot->texture;
+}
+
+/* Finds the place of a canvas on the screen. */
+static bool open_canvas(SceneCapture *c, uint32_t canvas)
+{
+    const Machine *m = c->machine;
+    uint32_t display = game32(m, GAME_DISPLAY);
+    if (!readable(display, 0x10) || !readable(canvas, 0x15))
+        return false;
+    display = load32(m, display + 0xc);
+    uint32_t back = readable(display, 0x43f) ? load32(m, display + 0x43b) : UINT32_MAX;
+    if (!readable(back, 0x15))
+        return false;
+    uint32_t buffer = load32(m, back + 0x11), stride = load32(m, back + 9);
+    uint32_t pixels = load32(m, canvas + 0x11), offset = pixels - buffer;
+    if ((int)stride != c->width || load32(m, canvas + 9) != stride ||
+        offset >= stride * (uint32_t)c->height)
+        return false;
+    int x = (int)(offset % stride), y = (int)(offset / stride);
+    /* The mirrors and the view ahead have the same view record. */
+    start_segment(c, pixels, buffer, x, y, x + (int)load32(m, canvas + 1), y + (int)load32(m, canvas + 5));
+    return c->writing->segment_count > 0;
+}
+
+static void add_object_vertex(SceneCapture *c, uint32_t vertex, double u, double v)
+{
+    const Machine *m = c->machine;
+    if (readable(vertex, 16))
+        add_vertex(c->writing, (float)(int32_t)load32(m, vertex + 4), (float)(int32_t)load32(m, vertex + 8),
+                   (float)(int32_t)load32(m, vertex + 12), (float)u, (float)v);
+}
+
+/* A point of the camera's space in that of an object. */
+static void add_camera_vertex(SceneCapture *c, const Transform *from_camera, const double p[3], double u,
+                              double v)
+{
+    double out[3];
+    for (int i = 0; i < 3; ++i) {
+        const double *row = from_camera->rotation + 3 * i;
+        out[i] = row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + from_camera->position[i];
+    }
+    add_vertex(c->writing, (float)out[0], (float)out[1], (float)out[2], (float)u, (float)v);
+}
+
+/* A line is as wide as a pixel. */
+static void add_line(SceneCapture *c, const Transform *to_camera, uint32_t from, uint32_t to)
+{
+    const Machine *m = c->machine;
+    const SceneSegment *segment = &c->writing->segments[c->writing->segment_count - 1];
+    double ends[2][3];
+    if (!readable(from, 16) || !readable(to, 16))
+        return;
+    for (int k = 0; k < 2; ++k)
+        for (int i = 0; i < 3; ++i) {
+            const double *row = to_camera->rotation + 3 * i;
+            ends[k][i] = to_camera->position[i];
+            for (int j = 0; j < 3; ++j)
+                ends[k][i] += row[j] * (int32_t)load32(m, (k ? to : from) + 4 + 4 * (uint32_t)j);
+        }
+    double depth[2] = { SDL_max(ends[0][0], 1), SDL_max(ends[1][0], 1) };
+    double across = (ends[1][1] / depth[1] - ends[0][1] / depth[0]) * segment->width;
+    double up = (ends[1][2] / depth[1] - ends[0][2] / depth[0]) * segment->height;
+    double length = sqrt(across * across + up * up);
+    if (!(length > 0))
+        return;
+    Transform from_camera = transform_inverse(to_camera);
+    for (int i = 0; i < 4; ++i) {
+        int k = i == 1 || i == 2;
+        double side = i < 2 ? 1 : -1;
+        double p[3] = { ends[k][0], ends[k][1] - side * up / length * depth[k] / segment->width,
+                        ends[k][2] + side * across / length * depth[k] / segment->height };
+        add_camera_vertex(c, &from_camera, p, 0, 0);
+    }
+}
+
+bool scene_port_in(SceneCapture *c, unsigned port, uint32_t *value)
+{
+    if (port < PORT_POLYGON || port > PORT_FACING)
+        return false;
+    const Machine *m = c->machine;
+    uint32_t canvas, count, flags, vertices, esp;
+    uc_reg_read(m->uc, UC_X86_REG_EAX, &canvas);
+    uc_reg_read(m->uc, UC_X86_REG_EBX, &count);
+    uc_reg_read(m->uc, UC_X86_REG_ECX, &vertices);
+    uc_reg_read(m->uc, UC_X86_REG_EDX, &flags);
+    uc_reg_read(m->uc, UC_X86_REG_ESP, &esp);
+    *value = 0;
+    if (!readable(canvas, 4) || !open_canvas(c, load32(m, canvas)))
+        return true;
+    *value = 1;
+    int matrix = object_matrix(c, game32(m, GAME_MATRIX_RECORD), 0);
+    if (matrix < 0)
+        return true;
+    Transform to_camera = c->writing->matrices[matrix].to_camera;
+    SceneItem *item = new_item(c, matrix);
+    /* On the stack are EAX, the return address and the arguments. */
+    if (port == PORT_LINE) {
+        item->color = (uint8_t)vertices;
+        add_line(c, &to_camera, flags, count);
+        item->count = c->writing->vertex_count - item->first;
+        return true;
+    }
+    item->color = m->memory[esp + (port == PORT_POLYGON ? 12 : 8)];
+    if (count > 64)
+        return true;
+    uint32_t places = load32(m, esp + 8), picture = game32(m, GAME_TEXTURE);
+    bool textured = flags & 4 && readable(picture, 12) && readable(places, 4 * count);
+    if (textured) {
+        bool repeat = false;
+        for (uint32_t i = 0; i < count && port == PORT_POLYGON; ++i)
+            repeat |= load16(m, places + 4 * i) > 1u << (load32(m, picture + 4) & 15) ||
+                      load16(m, places + 4 * i + 2) > 1u << (load32(m, picture + 8) & 15);
+        item->texture = find_canvas_texture(c, picture, repeat);
+    }
+    if (port == PORT_POLYGON) {
+        for (uint32_t i = 0; i < count && readable(vertices, 4 * count); ++i)
+            add_object_vertex(c, load32(m, vertices + 4 * i), textured ? load16(m, places + 4 * i) : 0,
+                              textured ? load16(m, places + 4 * i + 2) : 0);
+    } else if (item->texture >= 0) {
+        /* These are already in the camera's space, with 16.16 coordinates
+           of which 1 is the size of the picture. */
+        const Texture *t = c->textures[item->texture];
+        Transform from_camera = transform_inverse(&to_camera);
+        for (uint32_t i = 0; i < count && readable(vertices, 0x30 * count); ++i) {
+            uint32_t v = vertices + 0x30 * i;
+            double p[3] = { (int32_t)load32(m, v + 0x14), (int32_t)load32(m, v + 4), (int32_t)load32(m, v + 8) };
+            add_camera_vertex(c, &from_camera, p, (int32_t)load32(m, v + 0x18) / 65536.0 * t->width,
+                              (int32_t)load32(m, v + 0x1c) / 65536.0 * t->height);
+        }
+    }
+    item->count = c->writing->vertex_count - item->first;
+    return true;
+}
+
+/* The bytes at the start of a routine, and the code they lead to. */
+static void detour_bytes(size_t index, bool replacement, uint8_t start[6], uint8_t code[DETOUR_SIZE])
+{
+    uint32_t address = game_at(detours[index].place), size = detours[index].size;
+    uint32_t target = DETOUR_ADDRESS + DETOUR_SIZE * (uint32_t)index, distance = target - (address + 5);
+    uint8_t arguments = detours[index].arguments;
+    const uint8_t ask[] = {
+        0x50,                      /* push eax */
+        0xe4, detours[index].port, /* in al,port */
+        0x84, 0xc0,                /* test al,al */
+        0x58,                      /* pop eax */
+        0x74, 0x03,                /* je + 3 */
+        0xc2, arguments, 0,        /* ret arguments */
+    };
+    memcpy(start, detours[index].original, 6);
+    memcpy(code, ask, sizeof ask);
+    memcpy(code + sizeof ask, detours[index].original, size);
+    uint32_t end = sizeof ask + size;
+    uint32_t back = address + size - (target + end + 5);
+    code[end] = 0xe9;
+    memcpy(code + end + 1, &back, 4);
+    if (replacement) {
+        start[0] = 0xe9;
+        memcpy(start + 1, &distance, 4);
+        start[5] = 0x90;
+    }
+}
+
+static bool patch_detours(SceneCapture *c, bool enable)
+{
+    Machine *m = c->machine;
+    uint8_t start[6], code[DETOUR_SIZE] = { 0 };
+    for (size_t i = 0; i < SDL_arraysize(detours); ++i) {
+        detour_bytes(i, !enable, start, code);
+        if (memcmp(m->memory + game_at(detours[i].place), start, detours[i].size))
+            return false;
+    }
+    for (size_t i = 0; i < SDL_arraysize(detours); ++i) {
+        uint32_t address = game_at(detours[i].place), target = DETOUR_ADDRESS + DETOUR_SIZE * (uint32_t)i;
+        detour_bytes(i, enable, start, code);
+        memcpy(m->memory + address, start, detours[i].size);
+        memcpy(m->memory + target, code, sizeof code);
+        uc_ctl_remove_cache(m->uc, address, address + 6);
+        uc_ctl_remove_cache(m->uc, target, target + DETOUR_SIZE);
+    }
+    return true;
+}
+
 /* Exchange */
 
 static Scene *free_scene(SceneCapture *c)
@@ -513,7 +818,7 @@ static bool has_key(const Scene *s, const Scene *view)
     for (int i = 0; i < view->segment_count; ++i) {
         const SceneSegment *g = &view->segments[i];
         for (int y = 0; y < g->height; ++y)
-            if (memchr(s->screen.pixels + (g->y + y) * width + g->x, KEY_COLOR, (size_t)g->width))
+            if (memchr(s->screen.pixels + (g->y + y) * width + g->x, game->key_color, (size_t)g->width))
                 return true;
     }
     return false;
@@ -572,13 +877,9 @@ bool scene_take(SceneCapture *c)
    the dashboard. For VR it has to draw them as well. */
 static void draw_cars_behind(SceneCapture *c, bool enable)
 {
-    static const uint8_t jumps[2][6] = {
-        { 0x0f, 0x83, 0x1b, 0x02, 0x00, 0x00 }, /* jae */
-        { 0x0f, 0x83, 0xd2, 0x01, 0x00, 0x00 },
-    };
-    /* The second game draws the mirrors after the car, so it can just go on. */
+    uint8_t original[6] = { 0x0f, 0x83 }; /* jae */
+    /* The later games draw the mirrors after the car, so they can just go on. */
     bool simple = !game_has(GAME_MIRROR_CAR);
-    const uint8_t *original = jumps[simple];
     /* The registers and arguments are those of the code that the jump skips. */
     uint8_t code[] = {
         0x73, 0x01,                   /* jae + 1: behind */
@@ -602,6 +903,7 @@ static void draw_cars_behind(SceneCapture *c, bool enable)
     uint32_t mirror = game_at(GAME_MIRROR_CAR) - (PATCH_ADDRESS + sizeof code - 1);
     uint32_t distance = PATCH_ADDRESS - (address + 5);
     uint8_t call[6] = { 0xe8, 0, 0, 0, 0, 0x90 };
+    memcpy(original + 2, &game->behind_skip, 4);
     memcpy(code + 20, &heading, 4);
     memcpy(code + sizeof code - 5, &mirror, 4);
     memcpy(call + 1, &distance, 4);
@@ -619,6 +921,13 @@ void scene_enable(SceneCapture *c, bool enable)
 {
     Machine *m = c->machine;
     uint8_t bytes[3];
+    if (game_has(GAME_DRAW_POLYGON)) {
+        if (patch_detours(c, enable)) {
+            c->active = c->wanted = enable;
+            draw_cars_behind(c, enable && c->want_car);
+        }
+        return;
+    }
     for (size_t i = 0; i < SDL_arraysize(patches); ++i) {
         patch_bytes(i, !enable, bytes);
         if (memcmp(m->memory + game_at(patches[i].place), bytes, 3))
@@ -636,8 +945,11 @@ void scene_enable(SceneCapture *c, bool enable)
 void scene_reload(SceneCapture *c)
 {
     bool wanted = c->wanted;
-    uint32_t address = game_at(patches[0].place);
-    c->active = !memcmp(c->machine->memory + address, patches[0].replacement, 3);
+    const uint8_t *memory = c->machine->memory;
+    if (game_has(GAME_DRAW_POLYGON))
+        c->active = memory[game_at(GAME_DRAW_POLYGON)] == 0xe9;
+    else
+        c->active = !memcmp(memory + game_at(patches[0].place), patches[0].replacement, 3);
     clear_view(c->writing);
     c->segment_open = false;
     c->record_count = 0;

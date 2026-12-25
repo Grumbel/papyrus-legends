@@ -2,6 +2,8 @@
 
 #include "svga.h"
 
+#include <stdio.h>
+
 enum { WINDOW = 0xa0000, MODE = 0x101 };
 
 static void mode_information(Machine *m, uint32_t at)
@@ -25,6 +27,25 @@ static void mode_information(Machine *m, uint32_t at)
     m->memory[at + 0x1b] = 4;          /* Packed pixels. */
 }
 
+/* Version 1.2 of the standard, which has no linear frame buffer. */
+static void card_information(Machine *m, uint32_t at)
+{
+    static const char name[] = "indycar";
+    enum { MODES = 0x100, NAME = 0x110 }; /* In the reserved part. */
+    if (at > 0xffff0 || at & 15)
+        return;
+    uint32_t segment = at >> 4;
+    memset(m->memory + at, 0, 512);
+    memcpy(m->memory + at, "VESA", 4);
+    store16(m, at + 4, 0x0102);
+    store32(m, at + 6, segment << 16 | NAME);
+    store32(m, at + 0x0e, segment << 16 | MODES);
+    store16(m, at + 0x12, SVGA_BANKS); /* Memory in units of 64 KiB. */
+    store16(m, at + MODES, MODE);
+    store16(m, at + MODES + 2, 0xffff);
+    memcpy(m->memory + at + NAME, name, sizeof name);
+}
+
 static void select_bank(Svga *s, Machine *m, unsigned bank)
 {
     if (bank == s->bank)
@@ -38,7 +59,14 @@ void svga_interrupt(Svga *s, Machine *m, Registers *r)
 {
     unsigned function = r->eax & 0xff, mode = r->ebx & 0xffff;
     bool ok = false;
+    if (m->trace)
+        fprintf(stderr, "vesa %04x bx=%04x cx=%04x dx=%04x\n", r->eax & 0xffff, r->ebx & 0xffff,
+                r->ecx & 0xffff, r->edx & 0xffff);
     switch (function) {
+    case 0:
+        ok = true;
+        card_information(m, selector_base(m, r->es) + r->edi);
+        break;
     case 1:
         ok = (r->ecx & 0x1ff) == MODE;
         if (ok)

@@ -106,7 +106,7 @@ static void make_page(const Menu *m, MenuPage which, Page *page)
     *page = (Page){ 0 };
     switch (which) {
     case PAGE_MAIN:
-        page->title = "INDYCAR RACING";
+        page->title = "MENU";
         add(page, "Continue")->close = true;
         add(page, "Load state")->page = PAGE_LOAD;
         add(page, "Save state")->page = PAGE_SAVE;

@@ -152,9 +152,18 @@ static void button(Pad *pad, Input *input, SDL_GamepadButton which, bool down, u
     case SDL_GAMEPAD_BUTTON_WEST:
         pad->reverse = true;
         return;
+    case SDL_GAMEPAD_BUTTON_NORTH:
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK:
+        if (game->info_boxes) {
+            int step = which == SDL_GAMEPAD_BUTTON_NORTH ? 1 : game->info_boxes - 1;
+            pad->box = (pad->box + step) % game->info_boxes;
+            press(pad, input, which, (SDL_Scancode)(SDL_SCANCODE_F1 + pad->box), now);
+            return;
+        }
+        break;
     case SDL_GAMEPAD_BUTTON_DPAD_UP:
     case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
-        if (pad->mode == PAD_DRIVING) {
+        if (pad->mode == PAD_DRIVING && game_has(GAME_BOOST)) {
             pad->boost_step += which == SDL_GAMEPAD_BUTTON_DPAD_UP ? 1 : -1;
             return;
         }
@@ -162,7 +171,7 @@ static void button(Pad *pad, Input *input, SDL_GamepadButton which, bool down, u
     default:
         break;
     }
-    bool arrows = pad->mode == PAD_PIT && which >= SDL_GAMEPAD_BUTTON_DPAD_UP &&
+    bool arrows = (pad->mode == PAD_PIT || game->info_boxes) && which >= SDL_GAMEPAD_BUTTON_DPAD_UP &&
                   which <= SDL_GAMEPAD_BUTTON_DPAD_RIGHT;
     press(pad, input, which, arrows ? menu_keys[which] : driving_keys[which], now);
 }
@@ -203,6 +212,8 @@ void pad_event(Pad *pad, Input *input, const SDL_Event *event, uint64_t now)
         /* The left stick selects in menus, the right one adjusts the
            anti-roll bars on the track. */
         bool menu = pad->mode == PAD_MENU;
+        if (!menu && game->info_boxes)
+            break;
         const SDL_Scancode *keys = menu ? stick_keys : bar_keys;
         int horizontal = menu ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX;
         if (event->gaxis.axis == horizontal || event->gaxis.axis == horizontal + 1) {
@@ -246,9 +257,11 @@ void pad_controls_apply(Pad *pad, Machine *m, Input *input)
     uint32_t esp, throttle, brake, reverse;
     if (!pad->gamepad)
         return;
+    int throttle_register = game->brake_in_esi ? UC_X86_REG_ECX : UC_X86_REG_ESI;
+    int brake_register = game->brake_in_esi ? UC_X86_REG_ESI : UC_X86_REG_ECX;
     uc_reg_read(m->uc, UC_X86_REG_ESP, &esp);
-    uc_reg_read(m->uc, UC_X86_REG_ESI, &throttle);
-    uc_reg_read(m->uc, UC_X86_REG_ECX, &brake);
+    uc_reg_read(m->uc, throttle_register, &throttle);
+    uc_reg_read(m->uc, brake_register, &brake);
     uc_reg_read(m->uc, UC_X86_REG_EDI, &reverse);
 
     /* The device that was used last steers. Digital steering turns the
@@ -273,8 +286,8 @@ void pad_controls_apply(Pad *pad, Machine *m, Input *input)
     }
     if (pad->reverse)
         reverse = GAME_FULL_CONTROL;
-    uc_reg_write(m->uc, UC_X86_REG_ESI, &throttle);
-    uc_reg_write(m->uc, UC_X86_REG_ECX, &brake);
+    uc_reg_write(m->uc, throttle_register, &throttle);
+    uc_reg_write(m->uc, brake_register, &brake);
     uc_reg_write(m->uc, UC_X86_REG_EDI, &reverse);
 
     /* -1 leaves shifting to the game. */
@@ -291,7 +304,7 @@ void pad_controls_apply(Pad *pad, Machine *m, Input *input)
         input_key(input, key, true);
         input_key(input, key, false);
         pad->boost_step = 0;
-    } else if (pad->boost_step) {
+    } else if (pad->boost_step && game_has(GAME_BOOST)) {
         int level = SDL_clamp((int)game32(m, GAME_BOOST) + pad->boost_step, 1, 9);
         input_key(input, (SDL_Scancode)(SDL_SCANCODE_1 + level - 1), true);
         input_key(input, (SDL_Scancode)(SDL_SCANCODE_1 + level - 1), false);

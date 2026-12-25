@@ -50,6 +50,10 @@ are. The device used last steers.
 In IndyCar Racing II, Y shows the standings (F2), clicking the left stick
 the lap information (F1), and the D-pad changes the boost with K and L.
 
+In the NASCAR games, Y and clicking the left stick go through the
+information boxes (F1 to F9), and the D-pad changes the settings in them.
+The right stick does nothing.
+
 Below 2 mph the D-pad moves the selection of the pit menu instead.
 
 ## Keys in IndyCar Racing
@@ -93,3 +97,20 @@ Below 2 mph the D-pad moves the selection of the pit menu instead.
 
 The cursor keys are not the same as those of the keypad. Without a keypad,
 choose other keys in the game's options.
+
+## Keys in the NASCAR games
+
+| Key | Action |
+| --- | --- |
+| F1, F2 | Lap information, standings |
+| F3, F4 | Fuel, tire temperatures |
+| F5 | Tire change |
+| F6, F7 | Cross weight, spoiler |
+| F8 | Stagger, only in NASCAR Racing |
+| F9 | Pit status |
+| Cursor keys | Select and change settings for the pit stop in these boxes |
+| F10 | View from inside or behind the car |
+| Escape | Race menu |
+| P | Pause |
+
+The driving keys are in the options of each game.

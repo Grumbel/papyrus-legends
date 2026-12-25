@@ -120,14 +120,14 @@ static void draw_flat(Display *d, const SceneCapture *c, int left, int top, int 
     }
     for (int i = 0; i < scene->segment_count; ++i) {
         const SceneSegment *segment = &scene->segments[i];
-        video_draw(v, &segment->background, KEY_COLOR);
+        video_draw(v, &segment->background, game->key_color);
         glViewport(left + segment->x * width / across,
                    top + (down - segment->y - segment->height) * height / down,
                    segment->width * width / across, segment->height * height / down);
         render_segment(&d->renderer, c, scene, segment, v->colors, NULL);
         glViewport(left, top, width, height);
     }
-    video_draw(v, &scene->screen, KEY_COLOR);
+    video_draw(v, &scene->screen, game->key_color);
 }
 
 /* Seat positions in the game's axes and units to clip space: depth, left, up. */
@@ -171,7 +171,7 @@ static void draw_picture(Display *d, const Scene *scene, const Picture *screen, 
     double x1 = x0 + 2.0 * screen->width / segment->width;
     double y0 = 1 + 2.0 * segment->y / segment->height;
     double y1 = y0 - 2.0 * screen->height / segment->height;
-    unsigned texture = video_upload(&d->video, screen, KEY_COLOR);
+    unsigned texture = video_upload(&d->video, screen, game->key_color);
     render_picture(&d->renderer, texture, false, distance,
                    -(x0 * zoom[0] + zoom[3]) * distance / zoom[4],
                    (y0 * zoom[0] - zoom[6]) * distance / zoom[8],
@@ -187,11 +187,11 @@ static void draw_text(Display *d, const Scene *scene, const Transform *eye)
     int width = screen->width, last = game->text_height * screen->height / VGA_HEIGHT * width;
     picture.width = width;
     picture.height = screen->height;
-    memset(picture.pixels, KEY_COLOR, (size_t)(width * screen->height));
+    memset(picture.pixels, game->key_color, (size_t)(width * screen->height));
     for (int i = 0; i < last; ++i) {
         /* The edge of the windscreen is a line of one pixel. */
-        bool line = i >= last - 12 * width && (screen->pixels[i - width] == KEY_COLOR ||
-                                               screen->pixels[i + width] == KEY_COLOR);
+        bool line = i >= last - 12 * width && (screen->pixels[i - width] == game->key_color ||
+                                               screen->pixels[i + width] == game->key_color);
         if (!line)
             picture.pixels[i] = screen->pixels[i];
     }

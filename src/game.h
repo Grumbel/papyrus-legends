@@ -19,6 +19,15 @@ typedef enum {
     GAME_DRAW_TEXTURED,
     GAME_DRAW_SPRITE,
     GAME_DRAW_COLORED_SPRITE,
+
+    /* Drawing routines of the engine that has objects instead of display
+       lists. They take a canvas and vertices in registers. */
+    GAME_DRAW_POLYGON,
+    GAME_DRAW_LINE,
+    GAME_DRAW_FACING,         /* Pictures that always face the camera. */
+    GAME_DISPLAY,             /* Leads to the back buffer. */
+    GAME_FREE_MATRIX,         /* The record that the next push takes. */
+
     GAME_CAR_BEHIND,          /* Jump that leaves out cars behind the driver. */
     GAME_MIRROR_CAR,          /* Draws one in the mirrors of the dashboard. */
     GAME_VIEW_HEADING,
@@ -28,7 +37,8 @@ typedef enum {
     GAME_PUSHED,              /* End of both, the matrix is ready. */
     GAME_OBJECT_RETURN,       /* The display list pushes an object. */
     GAME_WHEELS,              /* The driver's view draws the front wheels. */
-    GAME_WHEELS_CHOSEN,       /* In it: [esp] is the right one, [esp+4] the left one. */
+    GAME_WHEELS_CHOSEN,       /* In it: [esp] is the right one, [esp+4] the left one. If
+                                 the car has no wheels in view: a place in that view. */
     GAME_WHEELS_END,
 
     /* Drawing state. */
@@ -71,6 +81,8 @@ typedef enum {
     GAME_SHIFT_UP,            /* -1 with automatic shifting. */
     GAME_SHIFT_DOWN,
     GAME_BOOST,               /* 1 to 9. */
+    GAME_MOUSE_X,             /* The game's own cursor in 640x480. */
+    GAME_MOUSE_Y,
     GAME_PAUSED,              /* A byte. */
     GAME_SPEED,               /* Tenths of a mile per hour. Or see speed_offset. */
     GAME_ADDRESS_COUNT,
@@ -84,6 +96,7 @@ enum {
 typedef struct {
     const char *title;
     const char *directory; /* Of the user's files. */
+    uint8_t key_color; /* Marks 3D on the screen. No picture over it has this color. */
     /* Linked addresses. 0 if this game has no such place. */
     uint32_t address[GAME_ADDRESS_COUNT];
     struct {
@@ -91,6 +104,7 @@ typedef struct {
         uint8_t bytes[8];
     } marks[3]; /* Code that tells the releases apart. */
     uint32_t steer_slot; /* From ESP at GAME_CONTROLS_READ. */
+    bool brake_in_esi;   /* There, and the throttle in ECX. Or the other way round. */
     /* What the player's record has, if there is no address for it. */
     uint32_t model_offset; /* Pointer to a pointer to the operation that places the model. */
     uint32_t spin_offset;
@@ -103,7 +117,9 @@ typedef struct {
     struct {
         uint32_t front, rear;
     } wheels[7];
+    int behind_skip; /* Length of the jump at GAME_CAR_BEHIND. */
     bool boost_steps; /* Keys for more and less boost, instead of one for each level. */
+    int info_boxes; /* On F1 and the next keys. The cursor keys change settings in them. */
     /* Rows of the driver's view, of 200, that the car's picture leaves free. */
     int text_height;
     int panel; /* Which of the dashboards in cockpit.c. */
@@ -132,6 +148,8 @@ static inline uint32_t game32(const Machine *m, GameAddress place)
 }
 
 bool game_paused(const Machine *m);
+/* Whether this program can draw the 3D views. */
+bool game_has_3d(void);
 /* Tenths of a mile per hour. */
 int game_speed(const Machine *m);
 

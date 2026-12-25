@@ -8,6 +8,8 @@
 
 #include <epoxy/gl.h>
 
+#include "game.h"
+
 struct RenderVertex {
     float x, y, w, u, v;
     uint32_t color;
@@ -213,7 +215,7 @@ static unsigned get_texture(Renderer *r, const SceneCapture *c, int index)
     if (!pixels)
         return r->white;
     for (size_t i = 0; i < size; ++i)
-        pixels[i] = t->transparent && t->pixels[i] == KEY_COLOR ? 0 : r->colors[t->pixels[i]];
+        pixels[i] = t->transparent && t->pixels[i] == game->key_color ? 0 : r->colors[t->pixels[i]];
     bool fresh = !r->textures[index];
     if (fresh)
         glGenTextures(1, &r->textures[index]);
@@ -221,8 +223,9 @@ static unsigned get_texture(Renderer *r, const SceneCapture *c, int index)
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, t->width, t->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     glGenerateMipmap(GL_TEXTURE_2D);
     if (fresh) {
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        int wrap = t->repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         if (epoxy_has_gl_extension("GL_EXT_texture_filter_anisotropic"))

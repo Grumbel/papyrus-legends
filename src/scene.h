@@ -14,7 +14,6 @@
    resolution, from any eye position and between two game frames. */
 
 enum {
-    KEY_COLOR = 3, /* No picture of the game uses it. Marks 3D on the screen. */
     MAX_SEGMENTS = 4,
     MAX_TEXTURES = 4096,
     SPRITE_SIZE = 256,
@@ -24,7 +23,8 @@ enum {
 /* Copies of the game's pictures. An entry never changes once it is in use. */
 typedef struct {
     int width, height;
-    bool transparent; /* KEY_COLOR is not drawn. */
+    bool transparent; /* The key color is not drawn. */
+    bool repeat;
     uint64_t hash;
     uint8_t *pixels;
 } Texture;
@@ -113,8 +113,8 @@ typedef struct {
 
     /* The matrix that each of the game's matrix records holds. */
     struct {
-        uint32_t record;
-        int matrix;
+        uint32_t record, key;
+        int matrix; /* Or -1 until something is drawn with it. */
     } records[32];
     int record_count;
     uint32_t next_key;
@@ -130,8 +130,9 @@ void scene_close(SceneCapture *c);
 void scene_enable(SceneCapture *c, bool enable);
 /* After guest memory was replaced. */
 void scene_reload(SceneCapture *c);
-/* Returns whether the port belongs to the patches. */
+/* Return whether the port belongs to the patches. */
 bool scene_port(SceneCapture *c, unsigned port);
+bool scene_port_in(SceneCapture *c, unsigned port, uint32_t *value);
 /* Call at the start of GAME_PUSH_CAMERA and GAME_PUSH_OBJECT and at GAME_PUSHED,
    with the runtime address. */
 void scene_push(SceneCapture *c, uint32_t address);

@@ -1,5 +1,5 @@
 {
-  description = "IndyCar Racing (1993) on Linux with SDL3 and OpenGL";
+  description = "IndyCar Racing and NASCAR Racing on Linux with SDL3 and OpenGL";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -46,12 +46,18 @@
             name = "indycar-dosbox";
             runtimeInputs = [ pkgs.dosbox-x ];
             text = ''
-              if [[ $# != 1 || ! -f "$1/INDYCAR.EXE" ]]; then
+              program=
+              for name in INDYCAR.EXE NASCAR2.EXE NASCAR.EXE; do
+                if [[ $# == 1 && -z "$program" && -f "$1/$name" ]]; then
+                  program=$name
+                fi
+              done
+              if [[ -z "$program" ]]; then
                 echo "Usage: indycar-dosbox GAME_DIRECTORY (runs the original in DOSBox-X)" >&2
                 exit 2
               fi
               cd -- "$1"
-              exec dosbox-x -defaultconf -fastlaunch -exit -c 'mount c .' -c 'c:' -c INDYCAR.EXE
+              exec dosbox-x -defaultconf -fastlaunch -exit -c 'mount c .' -c 'c:' -c "$program"
             '';
           };
         in {

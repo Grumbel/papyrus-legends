@@ -21,6 +21,7 @@ typedef struct {
     float sensitivity;             /* Of steering. */
     bool reverse, shift_up, shift_down;
     int boost_step;
+    int box; /* The information box that was opened last. */
 
     /* The key each button holds down, with typematic repeat in menus. */
     SDL_Scancode held[SDL_GAMEPAD_BUTTON_COUNT + 4];

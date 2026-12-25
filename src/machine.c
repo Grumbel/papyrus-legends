@@ -164,7 +164,7 @@ bool memory_resize(Machine *m, uint32_t address, uint32_t size, uint32_t end)
     return false;
 }
 
-bool machine_init(Machine *m, const char *arguments)
+bool machine_init(Machine *m, const char *program, const char *arguments)
 {
     m->memory = mmap(NULL, MEMORY_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (m->memory == MAP_FAILED) {
@@ -215,8 +215,9 @@ bool machine_init(Machine *m, const char *arguments)
     memcpy(psp + 0x81, arguments, length);
     psp[0x81 + length] = '\r';
 
-    static const char environment[] = "PATH=C:\\\0COMSPEC=C:\\COMMAND.COM\0\0\1\0C:\\INDYCAR.EXE";
+    static const char environment[] = "PATH=C:\\\0COMSPEC=C:\\COMMAND.COM\0\0\1\0C:\\";
     memcpy(m->memory + ENVIRONMENT_ADDRESS, environment, sizeof environment);
+    snprintf((char *)m->memory + ENVIRONMENT_ADDRESS + sizeof environment - 1, 128, "%s", program);
 
     uc_x86_mmr gdt = { .base = GDT_ADDRESS, .limit = GDT_ENTRIES * 8 - 1 };
     uc_reg_write(m->uc, UC_X86_REG_GDTR, &gdt);
@@ -348,6 +349,7 @@ void dpmi_interrupt(Machine *m, Registers *r, RealModeInterrupt real_mode, void 
         store32(m, frame + 24, real.ecx);
         store32(m, frame + 28, real.eax);
         store16(m, frame + 32, (uint16_t)real.flags);
+        store16(m, frame + 0x22, (uint16_t)(selector_base(m, real.es) >> 4));
         break;
     }
     case 0x0400:

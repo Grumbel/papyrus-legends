@@ -1,7 +1,7 @@
 # Reverse-engineering notes
 
 All addresses are linked addresses in `INDYCAR.EXE` 1.05 (742377 bytes),
-except in the last chapter, which is about IndyCar Racing II.
+except in the last chapters, which are about the other games.
 The host loads the image 400000h higher, so add 400000h for the runtime
 address.
 
@@ -215,3 +215,61 @@ Differences that matter to the host:
   would be too low for the 3D cockpit.
 - The mirrors draw cars on their own, so the jump at 39D88h can just go.
 - The dashboard is at other places in VGA and SVGA, see `cockpit.c`.
+
+## NASCAR Racing
+
+`NASCAR.EXE` 1.2 has 998751 bytes, its code at 10000h-8291Ah and its data at
+90000h-FBCC0h. It was made between the two IndyCar games and has their
+engine. Half of the code of IndyCar Racing II is the same, among it the
+display list interpreter (`17F9Ch`, table at 96D60h), the matrix and view
+records and the control routine (`6F894h`, before the driving aids 6FE9Ah).
+
+- The control routine has the brake in ESI and the throttle in ECX, the
+  other way round than the IndyCar games. Steering is at `[ESP+14h]`.
+- `55FECh` draws the driver's view and `561C0h` the others.
+- The player's record (pointer at F47B0h) has the speed at E0h, like that
+  of IndyCar Racing II.
+- There is no turbo boost.
+- `SOUND.CFG` names the sound cards: words for the device and port of the
+  samples, bytes for IRQ and DMA, then device and port of the music. The
+  host always answers with its own Sound Blaster 16 and OPL. With a driver
+  for another card the game waits for its status bits forever.
+
+## NASCAR Racing 2
+
+`NASCAR2.EXE` 1.00(5) has 1364843 bytes, its code at 10000h-CBD4Ah and its
+data at D0000h-196570h. The simulation still comes from the older games:
+the control routine (`3D818h`, before the driving aids 3DE78h), the player's
+record with the speed at E0h and the view record are the same. The menus
+and the 3D engine are new and written in C++.
+
+A scene is a tree of objects with virtual functions, no longer a display
+list. The routines at its end are what the host replaces:
+
+| Address | Purpose |
+| --- | --- |
+| 92818h | Polygon. EAX is the renderer, DL 4 with a texture, EBX the number of vertices, ECX an array of pointers to them. On the stack are the texture coordinates, two words each in texels, and the color |
+| 92C08h | Line from the vertex at EDX to that at EBX, color in ECX |
+| 92B38h | Picture that faces the camera, such as smoke. ECX points to vertices that were transformed before |
+| 913ECh, 91618h | Push the matrix of a camera and of an object. ESI is the object if the call comes from 701DDh |
+| 91A28h | Transforms a vertex |
+| 83E1Ch | Set the view |
+| 9BA20h | Copies the back buffer to the screen |
+| 99A9Ch | Moves the cursor by the motion of the mouse |
+
+- A renderer starts with a pointer to its canvas. A canvas has its kind (a
+  byte), width, height, bytes per row and at 11h the pixels. The views are
+  canvases inside the back buffer. The garage draws the car into a canvas
+  elsewhere, so there the original routines go on.
+- The object at `[[134294h]+0Ch]` has the back buffer's canvas at 43Bh.
+- The current texture (12F480h) has the logarithms of its size at 4 and 8
+  and its canvas at 19h. Bit 0 of the kind makes color 0 transparent.
+  Without bit 1 the colors go through the table at `[12F514h]`.
+- Matrix records are like those of the older games: nine 16.16 numbers, the
+  position at 24h and the parent at 40h. `[17DBF8h]` is the current one and
+  `[17DBB0h]` the one for the next push. Vertices have x forward, y left
+  and z up at 4, 8 and Ch.
+- Its pictures use color 3, so the host marks 3D with color 213.
+- The program asks for VESA information (4F00h) and wants a real-mode
+  address. It finds files with functions of real-mode DOS (INT 21h, AH=2Fh,
+  4Eh and 4Fh through DPMI function 0300h).

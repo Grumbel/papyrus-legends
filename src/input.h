@@ -16,7 +16,7 @@ typedef struct {
     unsigned key_head, key_tail;
     uint8_t key_data;
 
-    int mouse_x, mouse_y; /* Mode 13h mouse coordinates, 640x200. */
+    int mouse_x, mouse_y; /* In a screen of 640x480. */
     float motion_x, motion_y;
     unsigned mouse_buttons;
 } Input;

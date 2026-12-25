@@ -65,7 +65,7 @@ char *dos_user_directory(const char *variable, const char *fallback, const char 
 bool dos_init(Dos *dos, const char *assets, const char *config, const char *state)
 {
     *dos = (Dos){ .assets = assets, .config = config, .state = state,
-                  .transfer_area = PSP_ADDRESS + 0x80 };
+                  .transfer_area = PSP_ADDRESS + REAL_TRANSFER_AREA };
     for (int i = 0; i < DOS_HANDLES; ++i)
         dos->handles[i] = i < 5 ? HANDLE_DEVICE : HANDLE_FREE;
     dos->matches = calloc(DOS_MATCHES, sizeof *dos->matches);
@@ -175,9 +175,11 @@ static bool resolve(const char *root, const char *path, char out[PATH_MAX])
 
 static const char *user_root(const Dos *dos, const char *path)
 {
-    if (!strcasecmp(path, "controls.cfg") || !strcasecmp(path, "calib.val") ||
-        !strcasecmp(path, "gameopts.cfg"))
-        return dos->config;
+    static const char *const settings[] = { "controls.cfg", "calib.val", "gameopts.cfg", "options.cfg",
+                                            "race.cfg" };
+    for (size_t i = 0; i < sizeof settings / sizeof *settings; ++i)
+        if (!strcasecmp(path, settings[i]))
+            return dos->config;
     return dos->state;
 }
 
@@ -381,6 +383,10 @@ static int find_next(Dos *dos, Machine *m)
     store16(m, at + 0x18, entry->date);
     store32(m, at + 0x1a, entry->size);
     memcpy(m->memory + at + 0x1e, entry->name, sizeof entry->name);
+    /* The DOS extender got it through this. */
+    uint32_t real = PSP_ADDRESS + REAL_TRANSFER_AREA;
+    if (at != real)
+        memmove(m->memory + real, m->memory + at, 43);
     return 0;
 }
 
@@ -422,6 +428,25 @@ static int host_error(void)
 static bool guest_range(uint32_t address, uint32_t size)
 {
     return address <= MEMORY_SIZE && size <= MEMORY_SIZE - address;
+}
+
+/* The sound settings of the later games: words for the device and port of
+   the samples, bytes for IRQ and DMA, then device and port of the music.
+   The host has only one card, whatever the game was set up for. */
+static void adapt_sound(uint8_t *settings, uint32_t size)
+{
+    enum { MUSIC_OPL2 = 0xa002 };
+    if (size < 10 || settings[1] != 0xe0)
+        return;
+    settings[2] = 0x20;
+    settings[3] = 0x02;
+    settings[4] = 7;
+    settings[5] = 1;
+    if (settings[7] == MUSIC_OPL2 >> 8) {
+        settings[6] = MUSIC_OPL2 & 0xff;
+        settings[8] = 0x88;
+        settings[9] = 0x03;
+    }
 }
 
 void dos_interrupt(Dos *dos, Machine *m, Registers *r)
@@ -604,6 +629,11 @@ void dos_interrupt(Dos *dos, Machine *m, Registers *r)
                     break;
                 done += (uint32_t)count;
             }
+            const char *name = strrchr(dos->paths[r->ebx & 0xffff], '/');
+            name = name ? name + 1 : dos->paths[r->ebx & 0xffff];
+            if (function == 0x3f && !strcasecmp(name, "sound.cfg") &&
+                lseek(file, 0, SEEK_CUR) == (off_t)done)
+                adapt_sound(m->memory + ds_edx, done);
             if (!error)
                 r->eax = done;
         }

@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 
 #include <ctype.h>
+#include <dirent.h>
 #include <getopt.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,7 +39,7 @@ enum {
     WATCH_LIMIT = 1000,
 };
 
-typedef enum { STEP_KEY_DOWN, STEP_KEY_UP, STEP_SHOT, STEP_DUMP, STEP_AXIS, STEP_BUTTON, STEP_QUIT } StepType;
+typedef enum { STEP_KEY_DOWN, STEP_KEY_UP, STEP_SHOT, STEP_DUMP, STEP_AXIS, STEP_BUTTON, STEP_MOUSE, STEP_CLICK, STEP_QUIT } StepType;
 
 typedef struct {
     uint64_t time;
@@ -133,6 +134,11 @@ static bool real_mode_interrupt(void *user, int vector, Registers *r)
         r->ebx = 0x6000; /* 384 KiB, which it then allocates through DPMI. */
         return true;
     }
+    if (vector == 0x21 && (r->eax >> 8 & 0xff) == 0x2f) {
+        r->es = SELECTOR_PSP;
+        r->ebx = REAL_TRANSFER_AREA;
+        return true;
+    }
     fprintf(stderr, "indycar: unsupported real-mode interrupt %02x (eax=%08x)\n", vector, r->eax);
     r->flags = CARRY;
     return true;
@@ -149,16 +155,21 @@ static void mouse_interrupt(Host *h, Registers *r)
     case 3:
         r->ebx = in->mouse_buttons;
         r->ecx = (uint32_t)in->mouse_x;
-        r->edx = (uint32_t)in->mouse_y;
+        r->edx = (uint32_t)in->mouse_y * 200 / 480; /* Like in mode 13h. */
         break;
     case 4:
         in->mouse_x = (int16_t)r->ecx;
-        in->mouse_y = (int16_t)r->edx;
+        in->mouse_y = (int16_t)r->edx * 480 / 200;
         break;
     case 11: {
         int x = (int)in->motion_x, y = (int)in->motion_y;
         in->motion_x -= (float)x;
         in->motion_y -= (float)y;
+        if (h->known && game_has(GAME_MOUSE_X)) {
+            /* Keep the game's cursor where the real one is. */
+            x = in->mouse_x - (int)game32(&h->machine, GAME_MOUSE_X);
+            y = in->mouse_y - (int)game32(&h->machine, GAME_MOUSE_Y);
+        }
         r->ecx = (uint32_t)x & 0xffff;
         r->edx = (uint32_t)y & 0xffff;
         break;
@@ -266,6 +277,9 @@ static uint32_t on_in(uc_engine *uc, uint32_t port, int size, void *user)
     Host *h = user;
     if (sound_owns_port(port))
         return sound_read(h->sound, port, h->now);
+    uint32_t value;
+    if (port >= 0xe0 && port < 0xe8 && scene_port_in(&h->capture, port, &value))
+        return value;
     switch (port) {
     case 0x20:
         return h->irq_pending;
@@ -360,7 +374,7 @@ static void handle_event(Host *h, const SDL_Event *event)
         break;
     case SDL_EVENT_MOUSE_MOTION:
         in->mouse_x = SDL_clamp((int)event->motion.x, 0, 639);
-        in->mouse_y = SDL_clamp((int)event->motion.y, 0, 199);
+        in->mouse_y = SDL_clamp((int)event->motion.y, 0, 479);
         in->motion_x += event->motion.xrel;
         in->motion_y += event->motion.yrel;
         break;
@@ -403,6 +417,8 @@ static void save_shot(Host *h, const char *path)
     SDL_UnlockMutex(h->lock);
 }
 
+static void handle_event(Host *h, const SDL_Event *event);
+
 static void run_steps(Host *h)
 {
     uint64_t now = SDL_GetTicksNS() - h->script_start;
@@ -435,6 +451,15 @@ static void run_steps(Host *h)
             break;
         case STEP_BUTTON:
             SDL_SetJoystickVirtualButton(h->virtual_pad, step->number, step->value);
+            break;
+        case STEP_MOUSE:
+            handle_event(h, &(SDL_Event){ .motion = { .type = SDL_EVENT_MOUSE_MOTION,
+                .x = (float)step->number, .y = (float)step->value } });
+            break;
+        case STEP_CLICK:
+            handle_event(h, &(SDL_Event){ .button = {
+                .type = step->value ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP,
+                .button = SDL_BUTTON_LEFT, .down = step->value } });
             break;
         case STEP_QUIT:
             h->machine.exited = true;
@@ -677,8 +702,7 @@ static bool run(Host *h, uint32_t entry)
             uc_reg_read(m->uc, UC_X86_REG_EIP, &eip);
         }
         if (m->exited && m->trace)
-            fprintf(stderr, "stopped at image %08x, irq pending %02x service %02x mask %02x\n",
-                    eip - IMAGE_DELTA, h->irq_pending, h->irq_service, h->irq_mask);
+            fprintf(stderr, "stopped at %08x, irq pending %02x service %02x mask %02x\n", h->block_address, h->irq_pending, h->irq_service, h->irq_mask);
         if (h->pausing) {
             h->pausing = false;
             wait_for_menu(h, &eip);
@@ -886,6 +910,12 @@ static bool load_script(Host *h, const char *path)
                                : (int)SDL_GetGamepadButtonFromString(name);
             ok = count >= 1 && step.number >= 0;
             h->needs_pad = true;
+        } else if (!strcmp(command, "mouse")) {
+            step.type = STEP_MOUSE;
+            ok = sscanf(argument, "%d %d", &step.number, &step.value) == 2;
+        } else if (!strcmp(command, "click")) {
+            step.type = STEP_CLICK;
+            step.value = press = true;
         } else if (press || !strcmp(command, "down"))
             step.type = STEP_KEY_DOWN;
         else if (!strcmp(command, "up"))
@@ -993,7 +1023,7 @@ static void apply_settings(Window *w)
 {
     Host *h = w->host;
     const Settings *s = &w->settings;
-    if (w->display->has_renderer && h->known)
+    if (w->display->has_renderer && h->known && game_has_3d())
         h->capture.wanted = s->opengl;
     sound_volume(h->sound, s->volume);
     SDL_LockMutex(h->lock);
@@ -1213,14 +1243,14 @@ static void window_event(Window *w, SDL_Event *event)
         }
         break;
     case SDL_EVENT_MOUSE_MOTION: {
-        /* The game sees 640x200 positions. */
+        /* The game sees positions in 640x480. */
         int x, y, width, height;
         float scale = SDL_GetWindowPixelDensity(d->video.window);
         video_viewport(&d->video, &x, &y, &width, &height);
         if (!width || !height)
             return;
         event->motion.x = (event->motion.x * scale - (float)x) * 640 / (float)width;
-        event->motion.y = (event->motion.y * scale - (float)y) * 200 / (float)height;
+        event->motion.y = (event->motion.y * scale - (float)y) * 480 / (float)height;
         break;
     }
     case SDL_EVENT_GAMEPAD_BUTTON_UP:
@@ -1278,8 +1308,9 @@ static unsigned show(Window *w)
 
 static void usage(void)
 {
-    puts("Run the DOS version of IndyCar Racing or IndyCar Racing II on Linux.\n\n"
-         "Usage: indycar [OPTIONS] GAME_DIRECTORY|INDYCAR.EXE [DOS_ARGUMENTS...]\n\n"
+    puts("Run the DOS version of IndyCar Racing, IndyCar Racing II, NASCAR Racing or\n"
+         "NASCAR Racing 2 on Linux.\n\n"
+         "Usage: indycar [OPTIONS] GAME_DIRECTORY|GAME.EXE [DOS_ARGUMENTS...]\n\n"
          "  --fullscreen    Start in fullscreen mode.\n"
          "  --mute          Run without sound.\n"
          "  --software      Draw the 3D views like the original.\n"
@@ -1288,9 +1319,26 @@ static void usage(void)
          "  --script FILE   Press keys and save screenshots at set times.\n"
          "  -h, --help      Show this help and exit.\n\n"
          "F12 opens a menu with save states and settings.\n\n"
-         "Settings are kept in $XDG_CONFIG_HOME/indycar-racing, other files that\n"
-         "the game writes in $XDG_STATE_HOME/indycar-racing. The game directory is\n"
-         "never changed. INDY_TRACE=1 logs DOS calls.");
+         "Settings are kept in $XDG_CONFIG_HOME, in indycar-racing, indycar-racing-2,\n"
+         "nascar-racing or nascar-racing-2. Other files that the game writes are in\n"
+         "$XDG_STATE_HOME. The game directory is never changed. INDY_TRACE=1 logs DOS calls.");
+}
+
+/* The game in a directory, whatever the case of its name. */
+static char *find_program(const char *directory)
+{
+    static const char *const names[] = { "INDYCAR.EXE", "NASCAR2.EXE", "NASCAR.EXE" };
+    char *program = NULL;
+    DIR *entries = opendir(directory);
+    for (size_t i = 0; entries && i < SDL_arraysize(names) && !program; ++i) {
+        rewinddir(entries);
+        for (struct dirent *entry; !program && (entry = readdir(entries));)
+            if (!strcasecmp(entry->d_name, names[i]))
+                SDL_asprintf(&program, "%s/%s", directory, entry->d_name);
+    }
+    if (entries)
+        closedir(entries);
+    return program;
 }
 
 int main(int argc, char **argv)
@@ -1336,16 +1384,9 @@ int main(int argc, char **argv)
         return 1;
     }
     if (S_ISDIR(info.st_mode)) {
-        static const char *const names[] = { "INDYCAR.EXE", "indycar.exe", "Indycar.exe" };
-        for (size_t i = 0; i < SDL_arraysize(names) && !program; ++i) {
-            SDL_asprintf(&program, "%s/%s", directory, names[i]);
-            if (program && stat(program, &info) < 0) {
-                SDL_free(program);
-                program = NULL;
-            }
-        }
+        program = find_program(directory);
         if (!program) {
-            fprintf(stderr, "indycar: no INDYCAR.EXE in %s\n", directory);
+            fprintf(stderr, "indycar: no INDYCAR.EXE, NASCAR.EXE or NASCAR2.EXE in %s\n", directory);
             return 1;
         }
     } else {
@@ -1370,7 +1411,7 @@ int main(int argc, char **argv)
     size_t size = 0;
     uint8_t *file = read_file(program, &size);
     LeImage image;
-    if (!file || (script && !load_script(h, script)) || !machine_init(&h->machine, arguments) ||
+    if (!file || (script && !load_script(h, script)) || !machine_init(&h->machine, strrchr(program, '/') ? strrchr(program, '/') + 1 : program, arguments) ||
         !le_load(file, size, h->machine.memory, MEMORY_SIZE, IMAGE_DELTA, SELECTOR_DATA, &image))
         return 1;
     game_find(&h->machine);
@@ -1452,7 +1493,7 @@ int main(int argc, char **argv)
         scene_enable(&h->capture, true);
     w->menu.settings = &w->settings;
     w->menu.vr = vr != VR_OFF;
-    w->menu.opengl = h->known && d->has_renderer;
+    w->menu.opengl = h->known && game_has_3d() && d->has_renderer;
     SDL_Thread *thread = SDL_CreateThread(emulate, "emulator", h);
     if (!thread)
         return 1;
