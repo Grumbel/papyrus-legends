@@ -22,10 +22,10 @@
             src = ./src;
             strictDeps = true;
             nativeBuildInputs = [ pkgs.pkg-config ];
-            buildInputs = [ pkgs.sdl3 pkgs.unicorn pkgs.libepoxy pkgs.openxr-loader ];
+            buildInputs = [ pkgs.sdl3 pkgs.unicorn pkgs.libepoxy pkgs.openxr-loader pkgs.zlib ];
             buildPhase = ''
               runHook preBuild
-              modules="sdl3 unicorn epoxy openxr"
+              modules="sdl3 unicorn epoxy openxr zlib"
               "$CC" -O2 -std=c17 -Wall -Wextra -I${nuked-opl3} $(pkg-config --cflags $modules) \
                 -o indycar *.c ${nuked-opl3}/opl3.c $(pkg-config --libs $modules) -lm
               runHook postBuild

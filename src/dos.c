@@ -25,7 +25,7 @@ enum {
     ERROR_NO_MORE_FILES = 18,
 };
 
-static bool make_directories(char *path)
+bool dos_make_directories(char *path)
 {
     for (char *end = path + 1; *end; ++end) {
         if (*end != '/')
@@ -54,7 +54,7 @@ char *dos_user_directory(const char *variable, const char *fallback)
     char *path;
     if (asprintf(&path, "%s%s/indycar-racing", base, fallback) < 0)
         return NULL;
-    if (!make_directories(path)) {
+    if (!dos_make_directories(path)) {
         fprintf(stderr, "indycar: %s: %s\n", path, strerror(errno));
         free(path);
         return NULL;
@@ -77,7 +77,6 @@ void dos_close(Dos *dos)
     for (int i = 0; i < DOS_HANDLES; ++i) {
         if (dos->handles[i] >= 0)
             close(dos->handles[i]);
-        free(dos->unwritten[i]);
     }
     free(dos->matches);
 }
@@ -215,7 +214,7 @@ static int open_file(const Dos *dos, const char *path, bool writable, bool creat
         }
         char *slash = strrchr(user, '/');
         *slash = '\0';
-        bool made = make_directories(user);
+        bool made = dos_make_directories(user);
         *slash = '/';
         if (!made || (!create && !copy_file(asset, user)))
             return -1;
@@ -226,18 +225,61 @@ static int open_file(const Dos *dos, const char *path, bool writable, bool creat
 static int make_writable(Dos *dos, uint32_t handle)
 {
     int file = dos->handles[handle];
-    char *path = dos->unwritten[handle];
-    if (!path)
+    if (!dos->unwritten[handle])
         return file;
     bool shared;
-    int copy = open_file(dos, path, true, false, &shared);
+    int copy = open_file(dos, dos->paths[handle], true, false, &shared);
     if (copy < 0)
         return -1;
     lseek(copy, lseek(file, 0, SEEK_CUR), SEEK_SET);
     close(file);
-    free(path);
-    dos->unwritten[handle] = NULL;
+    dos->unwritten[handle] = false;
     return dos->handles[handle] = copy;
+}
+
+bool dos_state(Dos *dos, State *s)
+{
+    int handles[DOS_HANDLES];
+    bool unwritten[DOS_HANDLES] = { 0 };
+    int64_t positions[DOS_HANDLES] = { 0 };
+    char paths[DOS_HANDLES][DOS_PATH];
+    memcpy(handles, dos->handles, sizeof handles);
+    memcpy(paths, dos->paths, sizeof paths);
+    for (int i = 0; i < DOS_HANDLES; ++i)
+        if (handles[i] >= 0)
+            positions[i] = lseek(handles[i], 0, SEEK_CUR);
+    STATE_IO(s, handles);
+    STATE_IO(s, positions);
+    STATE_IO(s, paths);
+    if (s->loading) {
+        for (int i = 0; i < DOS_HANDLES; ++i) {
+            if (handles[i] < 0)
+                continue;
+            paths[i][DOS_PATH - 1] = '\0';
+            handles[i] = open_file(dos, paths[i], false, false, &unwritten[i]);
+            if (handles[i] >= 0) {
+                lseek(handles[i], positions[i], SEEK_SET);
+                continue;
+            }
+            fprintf(stderr, "indycar: %s: %s\n", paths[i], strerror(errno));
+            while (i-- > 0)
+                if (handles[i] >= 0)
+                    close(handles[i]);
+            return false;
+        }
+        for (int i = 0; i < DOS_HANDLES; ++i)
+            if (dos->handles[i] >= 0)
+                close(dos->handles[i]);
+        memcpy(dos->handles, handles, sizeof handles);
+        memcpy(dos->unwritten, unwritten, sizeof unwritten);
+        memcpy(dos->paths, paths, sizeof paths);
+    }
+    STATE_IO(s, dos->directory);
+    STATE_IO(s, dos->transfer_area);
+    state_io(s, dos->matches, DOS_MATCHES * sizeof *dos->matches);
+    STATE_IO(s, dos->match_count);
+    STATE_IO(s, dos->match_next);
+    return true;
 }
 
 static void dos_time(time_t when, uint16_t *date, uint16_t *clock)
@@ -469,7 +511,7 @@ void dos_interrupt(Dos *dos, Machine *m, Registers *r)
     case 0x39: { /* Create directory. */
         char host[PATH_MAX];
         if (!normalize(dos, m, ds_edx, path) || resolve(dos->state, path, host) ||
-            !make_directories(host))
+            !dos_make_directories(host))
             error = ERROR_ACCESS;
         break;
     }
@@ -506,8 +548,8 @@ void dos_interrupt(Dos *dos, Machine *m, Registers *r)
                 break;
             }
             dos->handles[handle] = file;
-            if (shared)
-                dos->unwritten[handle] = strdup(path);
+            dos->unwritten[handle] = shared;
+            snprintf(dos->paths[handle], sizeof dos->paths[handle], "%s", path);
             if (m->trace)
                 fprintf(stderr, "dos: %s %s = %d\n", function == 0x3c ? "create" : "open", path, handle);
         }
@@ -524,8 +566,7 @@ void dos_interrupt(Dos *dos, Machine *m, Registers *r)
             close(file);
         if ((r->ebx & 0xffff) >= 5) {
             dos->handles[r->ebx & 0xffff] = HANDLE_FREE;
-            free(dos->unwritten[r->ebx & 0xffff]);
-            dos->unwritten[r->ebx & 0xffff] = NULL;
+            dos->unwritten[r->ebx & 0xffff] = false;
         }
         break;
     }

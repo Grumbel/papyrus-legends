@@ -5,10 +5,25 @@
 | Keyboard | Action |
 | --- | --- |
 | Alt+Enter | Toggle fullscreen. |
-| F11 | Recenter the view in VR. The gamepad's guide button does the same. |
-| F12 | Switch between OpenGL and the original's drawing. |
+| F11 | Recenter the view in VR. |
+| F12 | Open the menu. |
 
 All other keys go to the game.
+
+## Menu
+
+F12, or the gamepad's back or guide button, opens the menu of this
+program. The game waits while it is open. Move with the arrow keys, the
+D-pad or the left stick, select with Return or A, and go back with Escape
+or B.
+
+- **Load state, Save state**: ten slots with date and picture. A slot in
+  use has to be selected twice to replace it.
+- **Graphics**: OpenGL or the original's drawing, smooth motion and full
+  screen. With a headset also the cockpit, the mirrors, the distance of
+  text and recentering.
+- **Sound**: volume.
+- **Controls**: triggers and steering of the gamepad.
 
 ## Gamepad
 
@@ -28,8 +43,8 @@ are. The device used last steers.
 | Y | | Black box display (F2) |
 | D-pad | Move the selection | Up, down: turbo boost. Left, right: brake bias (`'`, `;`) |
 | Right stick | | Up, down: front anti-roll bar (`-`, `=`). Left, right: rear (`[`, `]`) |
-| Left, right stick click | | Previous, next driver in the standings (`,`, `.`) |
-| Back | | Standings (F1) |
+| Left, right stick click | | Standings (F1), next driver in them (`.`) |
+| Back, guide | Menu of this program | Menu of this program |
 | Start | Back (Escape) | Race menu (Escape) |
 
 Below 2 mph the D-pad moves the selection of the pit menu instead.

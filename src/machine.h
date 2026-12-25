@@ -9,6 +9,8 @@
 
 #include <unicorn/unicorn.h>
 
+#include "state.h"
+
 /* The guest sees 32 MiB of flat memory. The program is loaded at its
    linked address plus IMAGE_DELTA, so an address in the notes or a
    disassembly becomes a runtime address by adding 0x400000. */
@@ -97,6 +99,8 @@ static inline void store16(Machine *m, uint32_t address, uint16_t value)
 /* Creates the CPU, descriptor tables, BIOS data area, PSP and stubs. */
 bool machine_init(Machine *m, const char *arguments);
 void machine_close(Machine *m);
+/* Only while the CPU is stopped. */
+void machine_state(Machine *m, State *state);
 
 void machine_get_registers(Machine *m, Registers *r);
 void machine_set_registers(Machine *m, const Registers *r);

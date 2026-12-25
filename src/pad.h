@@ -17,6 +17,8 @@ typedef struct {
     PadMode mode;
     float steer, throttle, brake;  /* -1 to 1 and 0 to 1. */
     bool steer_owner, pedal_owner; /* The pad was used after the keyboard. */
+    bool swap_triggers;
+    float sensitivity;             /* Of steering. */
     bool reverse, shift_up, shift_down;
     int boost_step;
 
@@ -26,6 +28,10 @@ typedef struct {
 } Pad;
 
 void pad_close(Pad *pad);
+/* Lets go of all keys. */
+void pad_release(Pad *pad, Input *input);
+/* Looks at the stick and triggers after events were missed. */
+void pad_refresh(Pad *pad);
 void pad_event(Pad *pad, Input *input, const SDL_Event *event, uint64_t now);
 /* Repeats held menu keys. */
 void pad_update(Pad *pad, Input *input, uint64_t now);

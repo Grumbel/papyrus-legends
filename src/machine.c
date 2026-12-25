@@ -371,3 +371,46 @@ void dpmi_interrupt(Machine *m, Registers *r, bool (*real_mode)(int, Registers *
     }
     r->flags = failed ? r->flags | CARRY : r->flags & ~(uint32_t)CARRY;
 }
+
+void machine_state(Machine *m, State *s)
+{
+    static const int wide[] = {
+        UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX, UC_X86_REG_ESI,
+        UC_X86_REG_EDI, UC_X86_REG_EBP, UC_X86_REG_ESP, UC_X86_REG_EFLAGS,
+    };
+    static const int narrow[] = {
+        UC_X86_REG_CS, UC_X86_REG_SS, UC_X86_REG_DS, UC_X86_REG_ES, UC_X86_REG_FS, UC_X86_REG_GS,
+        UC_X86_REG_FPCW, UC_X86_REG_FPSW, UC_X86_REG_FPTAG,
+    };
+    /* The segments are loaded from the descriptors in memory. */
+    state_io(s, m->memory, MEMORY_SIZE);
+    if (s->loading)
+        uc_ctl_flush_tb(m->uc);
+    for (size_t i = 0; i < sizeof wide / sizeof *wide; ++i) {
+        uint32_t value = 0;
+        uc_reg_read(m->uc, wide[i], &value);
+        STATE_IO(s, value);
+        if (s->loading)
+            uc_reg_write(m->uc, wide[i], &value);
+    }
+    for (size_t i = 0; i < sizeof narrow / sizeof *narrow; ++i) {
+        uint16_t value = 0;
+        uc_reg_read(m->uc, narrow[i], &value);
+        STATE_IO(s, value);
+        if (s->loading)
+            uc_reg_write(m->uc, narrow[i], &value);
+    }
+    for (int i = 0; i < 8; ++i) {
+        uint8_t value[16] = { 0 };
+        uc_reg_read(m->uc, UC_X86_REG_FP0 + i, value);
+        STATE_IO(s, value);
+        if (s->loading)
+            uc_reg_write(m->uc, UC_X86_REG_FP0 + i, value);
+    }
+    STATE_IO(s, m->vectors);
+    STATE_IO(s, m->real_vectors);
+    STATE_IO(s, m->next_selector);
+    STATE_IO(s, m->blocks);
+    STATE_IO(s, m->block_count);
+    STATE_IO(s, m->extended_start);
+}

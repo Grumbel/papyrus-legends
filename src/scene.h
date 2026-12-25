@@ -126,6 +126,8 @@ void scene_close(SceneCapture *c);
 
 /* Emulator side. */
 void scene_enable(SceneCapture *c, bool enable);
+/* After guest memory was replaced. */
+void scene_reload(SceneCapture *c);
 /* Returns whether the port belongs to the patches. */
 bool scene_port(SceneCapture *c, unsigned port);
 /* Call at the start of GAME_PUSH_CAMERA and GAME_PUSH_OBJECT and at GAME_PUSHED. */

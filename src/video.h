@@ -16,6 +16,7 @@ typedef struct {
     SDL_GLContext context;
     unsigned program, vertex_array, texture;
     uint32_t colors[256]; /* 0xAABBGGRR */
+    unsigned overlay; /* Texture. */
 } Video;
 
 /* Without a GL context the program still runs, for unattended tests. */
@@ -31,10 +32,18 @@ void video_begin(Video *video);
 unsigned video_upload(Video *video, const uint8_t *indices, int key);
 /* Draws indices, leaving out the color key unless it is negative. */
 void video_draw(Video *video, const uint8_t *indices, int key);
+/* Uploads premultiplied 0xAABBGGRR pixels for a picture over the frame.
+   Returns the texture. */
+unsigned video_upload_overlay(Video *video, const uint32_t *pixels, int width, int height);
+/* Draws the last one uploaded. */
+void video_draw_overlay(Video *video);
 void video_end(Video *video);
 /* The 4:3 area of the window, in window pixels. */
 void video_viewport(const Video *video, int *x, int *y, int *width, int *height);
 
+/* The window's 4:3 area, or the plain frame without OpenGL. Call it before
+   video_end. The caller destroys the surface. */
+SDL_Surface *video_read(const Video *video, const uint8_t *indices);
 /* Saves the frame as a BMP file. Call it before video_end. */
 bool video_save(const Video *video, const uint8_t *indices, const char *path);
 /* Compiles and links, or prints the log and returns 0. */

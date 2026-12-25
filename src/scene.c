@@ -543,6 +543,20 @@ void scene_enable(SceneCapture *c, bool enable)
     c->active = c->wanted = enable;
 }
 
+void scene_reload(SceneCapture *c)
+{
+    bool wanted = c->wanted;
+    uint32_t address = patches[0].address + IMAGE_DELTA;
+    c->active = !memcmp(c->machine->memory + address, patches[0].replacement, 3);
+    clear_view(c->writing);
+    c->segment_open = false;
+    c->record_count = 0;
+    c->wheel = false;
+    ++c->frame;
+    if (wanted != c->active)
+        scene_enable(c, wanted);
+}
+
 bool scene_open(SceneCapture *c, Machine *m)
 {
     c->machine = m;

@@ -31,9 +31,8 @@ static const SDL_Scancode driving_keys[SDL_GAMEPAD_BUTTON_COUNT] = {
     [SDL_GAMEPAD_BUTTON_SOUTH] = SDL_SCANCODE_RETURN,
     [SDL_GAMEPAD_BUTTON_EAST] = SDL_SCANCODE_P,
     [SDL_GAMEPAD_BUTTON_NORTH] = SDL_SCANCODE_F2,
-    [SDL_GAMEPAD_BUTTON_BACK] = SDL_SCANCODE_F1,
     [SDL_GAMEPAD_BUTTON_START] = SDL_SCANCODE_ESCAPE,
-    [SDL_GAMEPAD_BUTTON_LEFT_STICK] = SDL_SCANCODE_COMMA,
+    [SDL_GAMEPAD_BUTTON_LEFT_STICK] = SDL_SCANCODE_F1,
     [SDL_GAMEPAD_BUTTON_RIGHT_STICK] = SDL_SCANCODE_PERIOD,
     [SDL_GAMEPAD_BUTTON_DPAD_LEFT] = SDL_SCANCODE_APOSTROPHE,
     [SDL_GAMEPAD_BUTTON_DPAD_RIGHT] = SDL_SCANCODE_SEMICOLON,
@@ -65,7 +64,7 @@ static void release(Pad *pad, Input *input, int slot)
     pad->held[slot] = SDL_SCANCODE_UNKNOWN;
 }
 
-static void release_all(Pad *pad, Input *input)
+void pad_release(Pad *pad, Input *input)
 {
     for (int i = 0; i < (int)SDL_arraysize(pad->held); ++i)
         release(pad, input, i);
@@ -88,6 +87,36 @@ static float stick(Sint16 value)
         return 0;
     float result = SDL_min((float)size / (32767 - DEAD_ZONE), 1.0f);
     return value < 0 ? -result : result;
+}
+
+static void analog(Pad *pad, SDL_GamepadAxis axis, Sint16 value)
+{
+    bool throttle = axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+    switch (axis) {
+    case SDL_GAMEPAD_AXIS_LEFTX:
+        pad->steer = SDL_clamp(stick(value) * pad->sensitivity, -1.0f, 1.0f);
+        if (pad->steer != 0)
+            pad->steer_owner = true;
+        break;
+    case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER:
+    case SDL_GAMEPAD_AXIS_LEFT_TRIGGER: {
+        float *pedal = throttle != pad->swap_triggers ? &pad->throttle : &pad->brake;
+        *pedal = SDL_max(stick(value), 0);
+        if (*pedal > 0)
+            pad->pedal_owner = true;
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+void pad_refresh(Pad *pad)
+{
+    static const SDL_GamepadAxis axes[] = { SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFT_TRIGGER,
+                                            SDL_GAMEPAD_AXIS_RIGHT_TRIGGER };
+    for (size_t i = 0; pad->gamepad && i < SDL_arraysize(axes); ++i)
+        analog(pad, axes[i], SDL_GetGamepadAxis(pad->gamepad, axes[i]));
 }
 
 /* A stick pushed far enough holds a key until it returns. */
@@ -151,7 +180,7 @@ void pad_event(Pad *pad, Input *input, const SDL_Event *event, uint64_t now)
         break;
     case SDL_EVENT_GAMEPAD_REMOVED:
         if (id && id == event->gdevice.which) {
-            release_all(pad, input);
+            pad_release(pad, input);
             pad_close(pad);
             int count = 0;
             SDL_JoystickID *others = SDL_GetGamepads(&count);
@@ -169,23 +198,7 @@ void pad_event(Pad *pad, Input *input, const SDL_Event *event, uint64_t now)
         int value = event->gaxis.value;
         if (event->gaxis.which != id)
             break;
-        switch (event->gaxis.axis) {
-        case SDL_GAMEPAD_AXIS_LEFTX:
-            pad->steer = stick((Sint16)value);
-            if (pad->steer != 0)
-                pad->steer_owner = true;
-            break;
-        case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER:
-            pad->throttle = SDL_max(stick((Sint16)value), 0);
-            if (pad->throttle > 0)
-                pad->pedal_owner = true;
-            break;
-        case SDL_GAMEPAD_AXIS_LEFT_TRIGGER:
-            pad->brake = SDL_max(stick((Sint16)value), 0);
-            if (pad->brake > 0)
-                pad->pedal_owner = true;
-            break;
-        }
+        analog(pad, (SDL_GamepadAxis)event->gaxis.axis, (Sint16)value);
 
         /* The left stick selects in menus, the right one adjusts the
            anti-roll bars on the track. */

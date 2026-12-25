@@ -140,9 +140,8 @@ unsigned video_upload(Video *v, const uint8_t *indices, int key)
     return v->texture;
 }
 
-void video_draw(Video *v, const uint8_t *indices, int key)
+static void draw_texture(Video *v)
 {
-    video_upload(v, indices, key);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(v->program);
@@ -150,20 +149,45 @@ void video_draw(Video *v, const uint8_t *indices, int key)
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
+void video_draw(Video *v, const uint8_t *indices, int key)
+{
+    video_upload(v, indices, key);
+    draw_texture(v);
+}
+
+unsigned video_upload_overlay(Video *v, const uint32_t *pixels, int width, int height)
+{
+    if (!v->overlay)
+        glGenTextures(1, &v->overlay);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, v->overlay);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    return v->overlay;
+}
+
+void video_draw_overlay(Video *v)
+{
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, v->overlay);
+    draw_texture(v);
+}
+
 void video_end(Video *v)
 {
     SDL_GL_SwapWindow(v->window);
 }
 
-/* The window's 4:3 area, or the plain frame without OpenGL. */
-bool video_save(const Video *v, const uint8_t *indices, const char *path)
+SDL_Surface *video_read(const Video *v, const uint8_t *indices)
 {
     int left = 0, top = 0, width = VGA_WIDTH, height = VGA_HEIGHT;
     if (v->program)
         video_viewport(v, &left, &top, &width, &height);
     SDL_Surface *surface = SDL_CreateSurface(width, height, SDL_PIXELFORMAT_XBGR8888);
     if (!surface)
-        return false;
+        return NULL;
     if (v->program) {
         glPixelStorei(GL_PACK_ROW_LENGTH, surface->pitch / 4);
         glReadPixels(left, top, width, height, GL_RGBA, GL_UNSIGNED_BYTE, surface->pixels);
@@ -175,6 +199,14 @@ bool video_save(const Video *v, const uint8_t *indices, const char *path)
         for (int x = 0; x < VGA_WIDTH; ++x)
             row[x] = v->colors[indices[y * VGA_WIDTH + x]];
     }
+    return surface;
+}
+
+bool video_save(const Video *v, const uint8_t *indices, const char *path)
+{
+    SDL_Surface *surface = video_read(v, indices);
+    if (!surface)
+        return false;
     bool ok = SDL_SaveBMP(surface, path);
     SDL_DestroySurface(surface);
     return ok;

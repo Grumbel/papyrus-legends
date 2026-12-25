@@ -44,9 +44,11 @@ struct Sound {
     int16_t pcm[RING];
     uint64_t play, written;
     bool playing;
+    int volume; /* Percent. */
 
     /* OPL host interface. */
     uint8_t opl_index[2];
+    uint8_t opl_registers[512]; /* To restore the chip. */
     uint8_t timer_value[2], timer_control, timer_status;
     uint64_t timer_start[2];
 
@@ -96,7 +98,7 @@ static void SDLCALL render(void *user, SDL_AudioStream *stream, int additional, 
             OPL3_GenerateResampled(&s->chip, opl);
             int16_t *pcm = &s->pcm[s->play % RING];
             for (int side = 0; side < 2; ++side) {
-                int mixed = opl[side] * 2 + *pcm;
+                int mixed = (opl[side] * 2 + *pcm) * s->volume / 100;
                 out[2 * i + side] = (int16_t)SDL_clamp(mixed, -32768, 32767);
             }
             *pcm = 0;
@@ -117,6 +119,7 @@ Sound *sound_open(uint8_t *memory, uint32_t memory_size, bool muted)
     s->memory = memory;
     s->memory_size = memory_size;
     s->rate = 11025;
+    s->volume = 100;
     for (int i = 0; i < 4; ++i)
         s->dma[i].masked = true;
     OPL3_Reset(&s->chip, RATE);
@@ -144,6 +147,83 @@ void sound_close(Sound *s)
     if (s->lock)
         SDL_DestroyMutex(s->lock);
     free(s);
+}
+
+void sound_pause(Sound *s, bool paused)
+{
+    if (!s->stream)
+        return;
+    if (paused)
+        SDL_PauseAudioStreamDevice(s->stream);
+    else
+        SDL_ResumeAudioStreamDevice(s->stream);
+}
+
+void sound_volume(Sound *s, int percent)
+{
+    if (s->lock)
+        SDL_LockMutex(s->lock);
+    s->volume = percent;
+    if (s->lock)
+        SDL_UnlockMutex(s->lock);
+}
+
+/* Starts the chip again with the current registers. Held notes begin anew. */
+static void restore_chip(Sound *s)
+{
+    OPL3_Reset(&s->chip, RATE);
+    OPL3_WriteReg(&s->chip, 0x105, s->opl_registers[0x105]);
+    OPL3_WriteReg(&s->chip, 0x104, s->opl_registers[0x104]);
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int i = 0; i < 512; ++i) {
+            /* B0h to BDh start notes, so they come last. */
+            bool key = (i & 0xf0) == 0xb0;
+            if (key == pass && i != 0x104 && i != 0x105 && (i & 0xff) >= 8)
+                OPL3_WriteReg(&s->chip, (uint16_t)i, s->opl_registers[i]);
+        }
+    }
+    s->event_tail = s->event_head;
+    memset(s->pcm, 0, sizeof s->pcm);
+    s->playing = false;
+}
+
+void sound_state(Sound *s, State *state)
+{
+    STATE_IO(state, s->opl_index);
+    STATE_IO(state, s->opl_registers);
+    STATE_IO(state, s->timer_value);
+    STATE_IO(state, s->timer_control);
+    STATE_IO(state, s->timer_status);
+    STATE_IO(state, s->timer_start);
+    STATE_IO(state, s->reset_line);
+    STATE_IO(state, s->output);
+    STATE_IO(state, s->output_count);
+    STATE_IO(state, s->command);
+    STATE_IO(state, s->arguments);
+    STATE_IO(state, s->argument_count);
+    STATE_IO(state, s->argument_needed);
+    STATE_IO(state, s->rate);
+    STATE_IO(state, s->speaker);
+    STATE_IO(state, s->dma_active);
+    STATE_IO(state, s->auto_init);
+    STATE_IO(state, s->paused);
+    STATE_IO(state, s->irq_line);
+    STATE_IO(state, s->irq_due);
+    STATE_IO(state, s->block);
+    STATE_IO(state, s->left);
+    STATE_IO(state, s->dma_time);
+    STATE_IO(state, s->dma_fraction);
+    STATE_IO(state, s->mixer_index);
+    STATE_IO(state, s->mixer);
+    STATE_IO(state, s->dma);
+    STATE_IO(state, s->flip_flop);
+    if (!state->loading)
+        return;
+    if (s->lock)
+        SDL_LockMutex(s->lock);
+    restore_chip(s);
+    if (s->lock)
+        SDL_UnlockMutex(s->lock);
 }
 
 static int dma_register(unsigned port, bool *page)
@@ -194,6 +274,7 @@ static void opl_write(Sound *s, int bank, uint8_t value, uint64_t now)
         }
         s->timer_control = value;
     }
+    s->opl_registers[bank << 8 | index] = value;
     if (!s->stream)
         return;
     SDL_LockMutex(s->lock);

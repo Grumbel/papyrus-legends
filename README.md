@@ -16,13 +16,20 @@ nix run . -- --help
 
 The host draws the 3D views itself with OpenGL 3.3, at the window's
 resolution and with motion between the game's 15 frames per second.
-`--software`, or F12 during play, shows the original's own drawing.
+The menu (F12) or `--software` switches to the original's own drawing.
 Menus, the dashboard and sparks keep their 320x200 pixels.
 
 The game directory is never changed. Settings (`CONTROLS.CFG` and
 `CALIB.VAL`) are saved in `$XDG_CONFIG_HOME/indycar-racing`, and all
 other files the game writes, such as replays, seasons and car setups, in
 `$XDG_STATE_HOME/indycar-racing`.
+
+F12 opens a menu with save states and settings, see
+[Controls](docs/CONTROLS.md). Save states are in `savestates` in the state
+directory. They work anywhere, also in the middle of a race, and only with
+the same `INDYCAR.EXE`. They do not contain the files that the game wrote:
+loading one keeps later seasons and setups. The settings of the menu are
+in `port.settings` in the configuration directory.
 
 The game asks for a word from the manual at the start. The manual is
 `INDYRAC.PDF` on the CD.
@@ -32,7 +39,7 @@ The game asks for a word from the manual at the start. The manual is
 `--vr` shows the game in a headset through OpenXR. Start SteamVR, Monado
 or WiVRn first. From the driver's seat you can look around in all
 directions; everything else, such as menus and replays, is on a screen in
-front of you. F11 or the gamepad's guide button recenters the view.
+front of you. F11 or the menu recenters the view.
 
 Your car is around you, drawn from the model that the game's replays use.
 That model has no interior, so the dashboard is a flat picture in front of

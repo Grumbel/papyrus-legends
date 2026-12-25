@@ -29,6 +29,11 @@ docs/REVERSE_ENGINEERING.md the original executable.
   main thread.
 - `car.c`: reads the model of the player's car for VR.
 - `render.c`: draws scenes with OpenGL and interpolates motion.
+- `menu.c`: the menu of this program, drawn into a picture. `font.h` is its
+  font.
+- `settings.c`: the settings file.
+- `state.c`: files of save states. Each module lists its variables in a
+  `*_state` function. Increase the version when they change.
 - `video.c`: the window and the 2D picture.
 - `display.c`: combines 2D and 3D for the window and the headset.
 - `vr.c`: OpenXR, and a simulated headset.

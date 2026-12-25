@@ -16,9 +16,12 @@
 #include "input.h"
 #include "le.h"
 #include "machine.h"
+#include "menu.h"
 #include "pad.h"
 #include "scene.h"
+#include "settings.h"
 #include "sound.h"
+#include "state.h"
 #include "unpatch.h"
 #include "video.h"
 
@@ -44,6 +47,8 @@ typedef struct {
     char path[256];
 } Step;
 
+typedef enum { REQUEST_NONE, REQUEST_SAVE, REQUEST_LOAD } Request;
+
 /* The emulator runs in a thread of its own. The main thread has the window. */
 typedef struct {
     Machine machine;
@@ -58,9 +63,12 @@ typedef struct {
 
     uint32_t entry;
     uint64_t start, now, next_frame;
+    uint64_t script_start; /* Scripts go on while the game is paused. */
     unsigned countdown;
     uint32_t block_address;
     bool stopping;
+    bool pausing; /* Stop for the menu. */
+    unsigned pause_flips;
     int watch_count;
 
     /* 8259 */
@@ -81,6 +89,17 @@ typedef struct {
     SDL_Event events[MAX_EVENTS];
     int event_count;
     SDL_AtomicInt quit;
+    bool pause;
+    bool swap_triggers;
+    float sensitivity;
+    /* Done by the emulator while it is paused. */
+    Request request;
+    char request_path[4096];
+    StateInfo request_info;
+    uint32_t program; /* Checksum. */
+    bool request_done;
+    const char *request_error;
+    SDL_Condition *requested;
     /* A picture to save, from the emulator to the main thread. */
     char shot[256];
     bool shot_wanted;
@@ -352,6 +371,12 @@ static void handle_events(Host *h)
     for (int i = 0; i < h->event_count; ++i)
         handle_event(h, &h->events[i]);
     h->event_count = 0;
+    h->pad.swap_triggers = h->swap_triggers;
+    h->pad.sensitivity = h->sensitivity;
+    if (!h->pause)
+        h->pause_flips = 0;
+    else if (!h->pause_flips)
+        h->pause_flips = h->flips + 1;
     SDL_UnlockMutex(h->lock);
 }
 
@@ -368,7 +393,8 @@ static void save_shot(Host *h, const char *path)
 
 static void run_steps(Host *h)
 {
-    while (h->step_next < h->step_count && h->steps[h->step_next].time <= h->now) {
+    uint64_t now = SDL_GetTicksNS() - h->script_start;
+    while (h->step_next < h->step_count && h->steps[h->step_next].time <= now) {
         const Step *step = &h->steps[h->step_next++];
         switch (step->type) {
         case STEP_KEY_DOWN:
@@ -446,6 +472,9 @@ static void service_devices(Host *h)
             scene_publish(&h->capture, h->machine.memory + 0xa0000, h->dac, SDL_GetTicksNS(), false);
         run_steps(h);
     }
+    /* Pause for the menu after a flip, when no frame is half drawn. */
+    if (h->pause_flips && (h->flips + 1 != h->pause_flips || h->now - h->last_flip > 200000000))
+        h->pausing = true;
 }
 
 static int deliverable_irq(const Host *h)
@@ -471,7 +500,7 @@ static void on_block(uc_engine *uc, uint64_t address, uint32_t size, void *user)
     /* Stopping costs several microseconds, so only do it for a reason. */
     uint32_t flags;
     uc_reg_read(uc, UC_X86_REG_EFLAGS, &flags);
-    if (!h->machine.exited && (!(flags & INTERRUPT_FLAG) || deliverable_irq(h) < 0))
+    if (!h->machine.exited && !h->pausing && (!(flags & INTERRUPT_FLAG) || deliverable_irq(h) < 0))
         return;
     h->block_address = (uint32_t)address;
     h->stopping = true;
@@ -512,6 +541,93 @@ static void enter_irq(Host *h, int irq, uint32_t *eip)
     h->irq_service |= (uint8_t)(1u << irq);
 }
 
+/* The menu */
+
+static bool host_state(Host *h, State *s, uint32_t *eip)
+{
+    /* First what can fail. */
+    if (!dos_state(&h->dos, s))
+        return false;
+    machine_state(&h->machine, s);
+    sound_state(h->sound, s);
+    STATE_IO(s, *eip);
+    STATE_IO(s, h->input);
+    STATE_IO(s, h->now);
+    STATE_IO(s, h->next_frame);
+    STATE_IO(s, h->last_controls);
+    STATE_IO(s, h->irq_pending);
+    STATE_IO(s, h->irq_service);
+    STATE_IO(s, h->irq_mask);
+    STATE_IO(s, h->pit_divisor);
+    STATE_IO(s, h->pit_control);
+    STATE_IO(s, h->pit_low);
+    STATE_IO(s, h->pit_high_next);
+    STATE_IO(s, h->pit_latched);
+    STATE_IO(s, h->pit_latch);
+    STATE_IO(s, h->pit_start);
+    STATE_IO(s, h->pit_next);
+    STATE_IO(s, h->dac);
+    STATE_IO(s, h->dac_write);
+    STATE_IO(s, h->dac_read);
+    if (s->loading) {
+        scene_reload(&h->capture);
+        h->last_flip = h->now;
+        /* A paused game draws nothing, so its 3D view would be missing. */
+        if (h->known && game32(&h->machine, GAME_PAUSED)) {
+            input_key(&h->input, SDL_SCANCODE_P, true);
+            input_key(&h->input, SDL_SCANCODE_P, false);
+        }
+    }
+    return true;
+}
+
+static const char *handle_request(Host *h, uint32_t *eip)
+{
+    State state = { 0 };
+    const char *error;
+    host_state(h, &state, eip); /* Only counts. */
+    if (h->request == REQUEST_LOAD) {
+        error = state_read(h->request_path, h->program, state.at, &state);
+        if (!error && !host_state(h, &state, eip))
+            error = "A file that the game had open is gone";
+    } else {
+        state = (State){ .size = state.at, .data = malloc(state.at) };
+        if (!state.data)
+            return "Not enough memory";
+        host_state(h, &state, eip);
+        error = state_write(h->request_path, h->program, &h->request_info, &state);
+    }
+    free(state.data);
+    return error;
+}
+
+static void wait_for_menu(Host *h, uint32_t *eip)
+{
+    pad_release(&h->pad, &h->input);
+    sound_pause(h->sound, true);
+    SDL_LockMutex(h->lock);
+    while (h->pause && !h->machine.exited && !SDL_GetAtomicInt(&h->quit)) {
+        if (h->request && !h->request_done) {
+            SDL_UnlockMutex(h->lock);
+            const char *error = handle_request(h, eip);
+            SDL_LockMutex(h->lock);
+            h->request_error = error;
+            h->request_done = true;
+        } else {
+            SDL_WaitConditionTimeout(h->requested, h->lock, 10);
+        }
+        SDL_UnlockMutex(h->lock);
+        run_steps(h);
+        SDL_LockMutex(h->lock);
+    }
+    h->pause_flips = 0;
+    SDL_UnlockMutex(h->lock);
+    /* The guest's clock goes on where it was. */
+    h->start = SDL_GetTicksNS() - h->now;
+    sound_pause(h->sound, false);
+    pad_refresh(&h->pad);
+}
+
 static bool run(Host *h, uint32_t entry)
 {
     Machine *m = &h->machine;
@@ -531,6 +647,10 @@ static bool run(Host *h, uint32_t entry)
         if (m->exited && m->trace)
             fprintf(stderr, "stopped at image %08x, irq pending %02x service %02x mask %02x\n",
                     eip - IMAGE_DELTA, h->irq_pending, h->irq_service, h->irq_mask);
+        if (h->pausing) {
+            h->pausing = false;
+            wait_for_menu(h, &eip);
+        }
         uint32_t flags;
         uc_reg_read(m->uc, UC_X86_REG_EFLAGS, &flags);
         int irq = flags & INTERRUPT_FLAG ? deliverable_irq(h) : -1;
@@ -785,7 +905,7 @@ static uint8_t *read_file(const char *path, size_t *size)
 static int emulate(void *user)
 {
     Host *h = user;
-    h->start = SDL_GetTicksNS();
+    h->start = h->script_start = SDL_GetTicksNS();
     pit_reload(h, 0);
     bool ok = run(h, h->entry);
     SDL_SetAtomicInt(&h->quit, 1);
@@ -794,8 +914,225 @@ static int emulate(void *user)
 
 /* The main thread */
 
-static void window_event(Host *h, Display *d, SDL_Event *event)
+typedef struct {
+    Host *host;
+    Display *display;
+    Settings settings;
+    char *settings_path;
+    Menu menu;
+    bool opening; /* The menu opens after the next picture. */
+    bool held[SDL_SCANCODE_COUNT]; /* Keys that the game knows of. */
+    int stick; /* The menu direction of the gamepad's stick. */
+    uint32_t picture[STATE_PICTURE_WIDTH * STATE_PICTURE_HEIGHT];
+} Window;
+
+static void send_event(Host *h, const SDL_Event *event)
 {
+    SDL_LockMutex(h->lock);
+    if (h->event_count < MAX_EVENTS)
+        h->events[h->event_count++] = *event;
+    SDL_UnlockMutex(h->lock);
+}
+
+static void send_key(Window *w, const SDL_KeyboardEvent *key)
+{
+    if (key->scancode >= SDL_SCANCODE_COUNT)
+        return;
+    /* The menu had the key, or the game was told that it is up. */
+    if (!w->held[key->scancode] && (!key->down || key->repeat))
+        return;
+    w->held[key->scancode] = key->down;
+    send_event(w->host, &(SDL_Event){ .key = *key });
+}
+
+static void apply_settings(Window *w)
+{
+    Host *h = w->host;
+    const Settings *s = &w->settings;
+    w->display->still = !s->smooth;
+    if (w->display->has_renderer && h->known)
+        h->capture.wanted = s->opengl;
+    sound_volume(h->sound, s->volume);
+    SDL_LockMutex(h->lock);
+    h->swap_triggers = s->swap_triggers;
+    h->sensitivity = (float)s->steering / 100;
+    SDL_UnlockMutex(h->lock);
+    SDL_Window *window = w->display->video.window;
+    if (window && s->fullscreen != !!(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN))
+        SDL_SetWindowFullscreen(window, s->fullscreen);
+}
+
+static void start_menu(Window *w)
+{
+    if (w->menu.depth || w->opening || !w->display->video.program)
+        return;
+    w->opening = true;
+    /* The game gets no keys while the menu is open. */
+    for (int i = 0; i < SDL_SCANCODE_COUNT; ++i) {
+        SDL_KeyboardEvent up = { .type = SDL_EVENT_KEY_UP, .scancode = (SDL_Scancode)i };
+        if (w->held[i])
+            send_key(w, &up);
+    }
+}
+
+static void show_menu(Window *w)
+{
+    Menu *menu = &w->menu;
+    SDL_Window *window = w->display->video.window;
+    w->opening = false;
+    display_picture(w->display, &w->host->capture, w->picture);
+    w->settings.fullscreen = !!(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
+    int count = 0;
+    SDL_JoystickID *pads = SDL_GetGamepads(&count);
+    const char *name = pads && count ? SDL_GetGamepadNameForID(pads[0]) : NULL;
+    snprintf(menu->gamepad, sizeof menu->gamepad, "%s", name ? name : "none");
+    SDL_free(pads);
+    menu_open(menu);
+    SDL_LockMutex(w->host->lock);
+    w->host->pause = true;
+    SDL_UnlockMutex(w->host->lock);
+}
+
+static void close_menu(Window *w)
+{
+    SDL_LockMutex(w->host->lock);
+    w->host->pause = false;
+    SDL_SignalCondition(w->host->requested);
+    SDL_UnlockMutex(w->host->lock);
+}
+
+static void use_menu(Window *w, MenuKey key)
+{
+    Menu *menu = &w->menu;
+    Host *h = w->host;
+    MenuAction action = menu_key(menu, key);
+    switch (action) {
+    case MENU_SAVE:
+    case MENU_LOAD:
+        SDL_LockMutex(h->lock);
+        menu_slot_path(menu, menu->slot, h->request_path, sizeof h->request_path);
+        SDL_Time now;
+        SDL_GetCurrentTime(&now);
+        h->request_info.time = now / SDL_NS_PER_SECOND;
+        memcpy(h->request_info.picture, w->picture, sizeof w->picture);
+        h->request = action == MENU_SAVE ? REQUEST_SAVE : REQUEST_LOAD;
+        h->request_done = false;
+        SDL_SignalCondition(h->requested);
+        SDL_UnlockMutex(h->lock);
+        break;
+    case MENU_CHANGED:
+        apply_settings(w);
+        if (!settings_save(&w->settings, w->settings_path))
+            snprintf(menu->message, sizeof menu->message, "Cannot write the settings");
+        break;
+    case MENU_RECENTER:
+        vr_recenter(w->display->vr);
+        break;
+    case MENU_QUIT:
+        SDL_SetAtomicInt(&h->quit, 1);
+        break;
+    case MENU_NOTHING:
+        break;
+    }
+    if (!menu->depth)
+        close_menu(w);
+}
+
+/* Shows the result of saving or loading. */
+static void finish_request(Window *w)
+{
+    Host *h = w->host;
+    SDL_LockMutex(h->lock);
+    bool done = h->request && h->request_done;
+    if (done)
+        h->request = REQUEST_NONE;
+    SDL_UnlockMutex(h->lock);
+    if (!done)
+        return;
+    menu_done(&w->menu, h->request_error);
+    if (!w->menu.depth)
+        close_menu(w);
+}
+
+/* Returns whether the event was for the menu. */
+static bool menu_event(Window *w, const SDL_Event *event)
+{
+    static const struct {
+        SDL_Scancode key;
+        MenuKey menu;
+    } keys[] = {
+        { SDL_SCANCODE_UP, MENU_UP }, { SDL_SCANCODE_KP_8, MENU_UP },
+        { SDL_SCANCODE_DOWN, MENU_DOWN }, { SDL_SCANCODE_KP_2, MENU_DOWN },
+        { SDL_SCANCODE_LEFT, MENU_LEFT }, { SDL_SCANCODE_KP_4, MENU_LEFT },
+        { SDL_SCANCODE_RIGHT, MENU_RIGHT }, { SDL_SCANCODE_KP_6, MENU_RIGHT },
+        { SDL_SCANCODE_RETURN, MENU_SELECT }, { SDL_SCANCODE_KP_ENTER, MENU_SELECT },
+        { SDL_SCANCODE_SPACE, MENU_SELECT }, { SDL_SCANCODE_ESCAPE, MENU_BACK },
+        { SDL_SCANCODE_BACKSPACE, MENU_BACK },
+    };
+    static const struct {
+        int button;
+        MenuKey menu;
+    } buttons[] = {
+        { SDL_GAMEPAD_BUTTON_DPAD_UP, MENU_UP }, { SDL_GAMEPAD_BUTTON_DPAD_DOWN, MENU_DOWN },
+        { SDL_GAMEPAD_BUTTON_DPAD_LEFT, MENU_LEFT }, { SDL_GAMEPAD_BUTTON_DPAD_RIGHT, MENU_RIGHT },
+        { SDL_GAMEPAD_BUTTON_SOUTH, MENU_SELECT }, { SDL_GAMEPAD_BUTTON_EAST, MENU_BACK },
+    };
+    Menu *menu = &w->menu;
+    switch (event->type) {
+    case SDL_EVENT_KEY_DOWN:
+        if (event->key.scancode == SDL_SCANCODE_F12 && !event->key.repeat && !menu->busy) {
+            menu->depth = 0;
+            close_menu(w);
+            return true;
+        }
+        for (size_t i = 0; i < SDL_arraysize(keys); ++i)
+            if (event->key.scancode == keys[i].key && (!event->key.repeat || keys[i].menu < MENU_SELECT)) {
+                use_menu(w, keys[i].menu);
+                break;
+            }
+        return true;
+    case SDL_EVENT_KEY_UP:
+        return true;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
+        int button = event->gbutton.button;
+        if ((button == SDL_GAMEPAD_BUTTON_BACK || button == SDL_GAMEPAD_BUTTON_GUIDE) && !menu->busy) {
+            menu->depth = 0;
+            close_menu(w);
+            return true;
+        }
+        for (size_t i = 0; i < SDL_arraysize(buttons); ++i)
+            if (button == buttons[i].button) {
+                use_menu(w, buttons[i].menu);
+                break;
+            }
+        return true;
+    }
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
+        int value = event->gaxis.value;
+        bool across = event->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX;
+        if (!across && event->gaxis.axis != SDL_GAMEPAD_AXIS_LEFTY)
+            return true;
+        int bit = across ? 1 : 2;
+        if (SDL_abs(value) < 12000) {
+            w->stick &= ~bit;
+        } else if (SDL_abs(value) > 20000 && !(w->stick & bit)) {
+            w->stick |= bit;
+            use_menu(w, across ? (value < 0 ? MENU_LEFT : MENU_RIGHT) : (value < 0 ? MENU_UP : MENU_DOWN));
+        }
+        return true;
+    }
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+    case SDL_EVENT_MOUSE_MOTION:
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        return true;
+    }
+    return false;
+}
+
+static void window_event(Window *w, SDL_Event *event)
+{
+    Host *h = w->host;
+    Display *d = w->display;
     switch (event->type) {
     case SDL_EVENT_QUIT:
         SDL_SetAtomicInt(&h->quit, 1);
@@ -811,15 +1148,26 @@ static void window_event(Host *h, Display *d, SDL_Event *event)
             vr_recenter(d->vr);
             return;
         }
-        if (event->key.scancode == SDL_SCANCODE_F12) {
-            if (!event->key.repeat && d->has_renderer && h->known)
-                h->capture.wanted = !h->capture.wanted;
+        break;
+    }
+    if (w->menu.depth) {
+        if (menu_event(w, event))
+            return;
+    }
+    switch (event->type) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP:
+        if (event->key.scancode != SDL_SCANCODE_F12)
+            send_key(w, &event->key);
+        else if (event->key.down && !event->key.repeat)
+            start_menu(w);
+        return;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        if (event->gbutton.button == SDL_GAMEPAD_BUTTON_BACK ||
+            event->gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) {
+            start_menu(w);
             return;
         }
-        break;
-    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        if (event->gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE && d->vr)
-            vr_recenter(d->vr);
         break;
     case SDL_EVENT_MOUSE_MOTION: {
         /* The game sees 640x200 positions. */
@@ -832,27 +1180,36 @@ static void window_event(Host *h, Display *d, SDL_Event *event)
         event->motion.y = (event->motion.y * scale - (float)y) * 200 / (float)height;
         break;
     }
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+    case SDL_EVENT_GAMEPAD_ADDED:
+    case SDL_EVENT_GAMEPAD_REMOVED:
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        break;
+    default:
+        return; /* The queue is short. */
     }
-    SDL_LockMutex(h->lock);
-    if (h->event_count < MAX_EVENTS)
-        h->events[h->event_count++] = *event;
-    SDL_UnlockMutex(h->lock);
+    send_event(h, event);
 }
 
 /* Returns the number of pictures. */
-static unsigned show(Host *h, Display *d)
+static unsigned show(Window *w)
 {
+    Host *h = w->host;
+    Display *d = w->display;
     unsigned pictures = 0;
     while (!SDL_GetAtomicInt(&h->quit)) {
         SDL_Event event;
         while (SDL_PollEvent(&event))
-            window_event(h, d, &event);
+            window_event(w, &event);
+        finish_request(w);
         /* Read the wish first, so that the picture is at least as new. */
         SDL_LockMutex(h->lock);
         bool shot = h->shot_wanted;
         SDL_UnlockMutex(h->lock);
         uint64_t start = SDL_GetTicksNS();
-        if (display_draw(d, &h->capture)) {
+        if (display_draw(d, &h->capture, w->menu.depth ? &w->menu : NULL)) {
             if (shot) {
                 if (!display_save(d, &h->capture, h->shot))
                     fprintf(stderr, "indycar: %s: %s\n", h->shot, SDL_GetError());
@@ -861,6 +1218,8 @@ static unsigned show(Host *h, Display *d)
                 SDL_SignalCondition(h->shot_saved);
                 SDL_UnlockMutex(h->lock);
             }
+            if (w->opening)
+                show_menu(w);
             display_end(d);
         }
         if (d->vr && vr_exit_requested(d->vr))
@@ -880,11 +1239,12 @@ static void usage(void)
          "Usage: indycar [OPTIONS] GAME_DIRECTORY|INDYCAR.EXE [DOS_ARGUMENTS...]\n\n"
          "  --fullscreen    Start in fullscreen mode.\n"
          "  --mute          Run without sound.\n"
-         "  --software      Draw the 3D views like the original. F12 switches.\n"
+         "  --software      Draw the 3D views like the original.\n"
          "  --vr            Show the game in a headset through OpenXR.\n"
          "  --vr-sim        Draw like for a headset, without one.\n"
          "  --script FILE   Press keys and save screenshots at set times.\n"
          "  -h, --help      Show this help and exit.\n\n"
+         "F12 opens a menu with save states and settings.\n\n"
          "Settings are kept in $XDG_CONFIG_HOME/indycar-racing, other files that\n"
          "the game writes in $XDG_STATE_HOME/indycar-racing. The game directory is\n"
          "never changed. INDY_TRACE=1 logs DOS calls.");
@@ -974,6 +1334,7 @@ int main(int argc, char **argv)
         !le_load(file, size, h->machine.memory, MEMORY_SIZE, IMAGE_DELTA, SELECTOR_DATA, &image) ||
         !dos_init(&h->dos, directory, config, state) || !add_hooks(h))
         return 1;
+    h->program = state_checksum(file, size);
     free(file);
     h->machine.trace = getenv("INDY_TRACE") != NULL;
     int changed = getenv("INDY_NO_UNPATCH") ? 0 : unpatch_code(&h->machine, &image, &image.end);
@@ -989,10 +1350,27 @@ int main(int argc, char **argv)
         return 1;
     }
     static Display display;
+    static Window window;
+    Window *w = &window;
+    w->host = h;
+    w->display = &display;
+    settings_default(&w->settings);
+    if (SDL_asprintf(&w->settings_path, "%s/port.settings", config) < 0 ||
+        SDL_asprintf(&w->menu.directory, "%s/savestates", state) < 0 ||
+        !dos_make_directories(w->menu.directory)) {
+        fprintf(stderr, "indycar: cannot create the directory for save states\n");
+        return 1;
+    }
+    settings_load(&w->settings, w->settings_path);
+    if (software)
+        w->settings.opengl = 0;
+    if (fullscreen)
+        w->settings.fullscreen = 1;
     Display *d = &display;
     h->lock = SDL_CreateMutex();
     h->shot_saved = SDL_CreateCondition();
-    if (!h->lock || !h->shot_saved || !scene_open(&h->capture, &h->machine))
+    h->requested = SDL_CreateCondition();
+    if (!h->lock || !h->shot_saved || !h->requested || !scene_open(&h->capture, &h->machine))
         return 1;
     h->capture.want_car = vr != VR_OFF;
     if (!display_open(d, vr))
@@ -1010,8 +1388,6 @@ int main(int argc, char **argv)
         SDL_SetJoystickVirtualAxis(h->virtual_pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, -32768);
         SDL_SetJoystickVirtualAxis(h->virtual_pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);
     }
-    if (fullscreen && d->video.window)
-        SDL_SetWindowFullscreen(d->video.window, true);
     if (d->video.window)
         SDL_HideCursor();
     h->sound = sound_open(h->machine.memory, MEMORY_SIZE, mute);
@@ -1024,12 +1400,16 @@ int main(int argc, char **argv)
     h->countdown = CLOCK_INTERVAL;
     h->pit_control = 0x36;
     h->entry = image.entry;
-    if (h->known && d->has_renderer && !software)
+    apply_settings(w);
+    if (h->capture.wanted)
         scene_enable(&h->capture, true);
+    w->menu.settings = &w->settings;
+    w->menu.vr = vr != VR_OFF;
+    w->menu.opengl = h->known && d->has_renderer;
     SDL_Thread *thread = SDL_CreateThread(emulate, "emulator", h);
     if (!thread)
         return 1;
-    unsigned pictures = show(h, d);
+    unsigned pictures = show(w);
     int ok = 0;
     SDL_WaitThread(thread, &ok);
 
@@ -1043,6 +1423,8 @@ int main(int argc, char **argv)
     scene_close(&h->capture);
     display_close(d);
     SDL_Quit();
+    SDL_free(w->settings_path);
+    SDL_free(w->menu.directory);
     free(config);
     free(state);
     free(directory);
