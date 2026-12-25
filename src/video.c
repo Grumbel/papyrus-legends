@@ -58,14 +58,14 @@ unsigned video_program(const char *vertex, const char *fragment)
     return program;
 }
 
-bool video_open(Video *v, const char *title, int samples)
+bool video_open(Video *v, const char *title, bool wide, int samples)
 {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, samples > 0);
     SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, samples);
-    v->window = SDL_CreateWindow(title, 960, 720,
+    v->window = SDL_CreateWindow(title, wide ? 1280 : 960, 720,
                                  SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
     if (v->window)
         v->context = SDL_GL_CreateContext(v->window);
@@ -185,11 +185,15 @@ void video_end(Video *v)
     SDL_GL_SwapWindow(v->window);
 }
 
-SDL_Surface *video_read(const Video *v, const Picture *picture)
+SDL_Surface *video_read(const Video *v, const Picture *picture, bool wide)
 {
     int left = 0, top = 0, width = picture->width, height = picture->height;
     if (v->program)
         video_viewport(v, &left, &top, &width, &height);
+    if (v->program && wide) {
+        width += 2 * left;
+        left = 0;
+    }
     SDL_Surface *surface = SDL_CreateSurface(width, height, SDL_PIXELFORMAT_XBGR8888);
     if (!surface)
         return NULL;
@@ -207,9 +211,9 @@ SDL_Surface *video_read(const Video *v, const Picture *picture)
     return surface;
 }
 
-bool video_save(const Video *v, const Picture *picture, const char *path)
+bool video_save(const Video *v, const Picture *picture, bool wide, const char *path)
 {
-    SDL_Surface *surface = video_read(v, picture);
+    SDL_Surface *surface = video_read(v, picture, wide);
     if (!surface)
         return false;
     bool ok = SDL_SaveBMP(surface, path);

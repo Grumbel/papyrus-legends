@@ -20,7 +20,8 @@ typedef struct {
     uint8_t pixels[PICTURE_PIXELS];
 } Picture;
 
-/* Shows indexed frames with OpenGL 3.3 at a 4:3 aspect. */
+/* Shows indexed frames with OpenGL 3.3 at a 4:3 aspect. 3D views can be
+   wider, see display.c. */
 typedef struct {
     SDL_Window *window;
     SDL_GLContext context;
@@ -31,7 +32,7 @@ typedef struct {
 } Video;
 
 /* Without a GL context the program still runs, for unattended tests. */
-bool video_open(Video *video, const char *title, int samples);
+bool video_open(Video *video, const char *title, bool wide, int samples);
 void video_close(Video *video);
 
 /* Converts the 6-bit DAC. */
@@ -52,11 +53,11 @@ void video_end(Video *video);
 /* The 4:3 area of the window, in window pixels. */
 void video_viewport(const Video *video, int *x, int *y, int *width, int *height);
 
-/* The window's 4:3 area, or the plain frame without OpenGL. Call it before
-   video_end. The caller destroys the surface. */
-SDL_Surface *video_read(const Video *video, const Picture *picture);
+/* The window's 4:3 area, with the sides if wide is set, or the plain frame
+   without OpenGL. Call it before video_end. The caller destroys the surface. */
+SDL_Surface *video_read(const Video *video, const Picture *picture, bool wide);
 /* Saves the frame as a BMP file. Call it before video_end. */
-bool video_save(const Video *video, const Picture *picture, const char *path);
+bool video_save(const Video *video, const Picture *picture, bool wide, const char *path);
 /* Compiles and links, or prints the log and returns 0. */
 unsigned video_program(const char *vertex, const char *fragment);
 

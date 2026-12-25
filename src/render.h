@@ -8,7 +8,8 @@
 
 /* Draws captured scenes with OpenGL. */
 typedef struct {
-    int near_location;
+    int near_location, area_location;
+    float area[4]; /* See render_area. */
     bool hole; /* What is added now makes room in the depth buffer. */
     float near; /* Clip what is closer, in the game's units, unless it is 0. */
     unsigned program, vertex_array, vertex_buffer, white;
@@ -29,6 +30,11 @@ typedef struct {
 
 bool render_open(Renderer *r);
 void render_close(Renderer *r);
+
+/* The part of the viewport that views fill from now on, as the scale and
+   then the center in x and y, from -1 to 1. What is outside of a view shows
+   in the rest of the viewport. NULL is the whole viewport. */
+void render_area(Renderer *r, const float area[4]);
 
 /* Moves the camera and all objects to the given time. The game draws 15
    frames per second, so this shows the motion from the previous scene to

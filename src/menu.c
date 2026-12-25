@@ -39,6 +39,8 @@ typedef struct {
 static const Choice view_choice = { "3D view", FIELD(opengl), 2, { { 0, "original" }, { 1, "OpenGL" } } };
 static const Choice motion_choice = { "Motion", FIELD(smooth), 2,
                                       { { 0, "15 pictures per second" }, { 1, "smooth" } } };
+static const Choice wide_choice = { "Widescreen", FIELD(wide), 2,
+                                    { { 0, "off, always 4:3" }, { 1, "3D fills the window" } } };
 static const Choice screen_choice = { "Full screen", FIELD(fullscreen), 2, { { 0, "off" }, { 1, "on" } } };
 static const Choice cockpit_choice = { "Headset: cockpit", FIELD(vr_cockpit), 2,
                                        { { 0, "original, flat" }, { 1, "3D" } } };
@@ -125,6 +127,8 @@ static void make_page(const Menu *m, MenuPage which, Page *page)
         if (m->opengl) {
             add_choice(page, &view_choice);
             add_choice(page, &motion_choice);
+            if (!m->vr)
+                add_choice(page, &wide_choice);
         }
         add_choice(page, &screen_choice);
         if (m->vr) {

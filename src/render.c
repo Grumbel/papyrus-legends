@@ -29,12 +29,13 @@ static const char vertex_source[] =
     "out vec2 uv;\n"
     "out vec4 shade;\n"
     "uniform float near;\n"
+    "uniform vec4 area;\n"
     "void main() {\n"
     "    uv = coordinates;\n"
     "    shade = tint;\n"
     /* Without near there is neither clipping nor depth. */
     "    float depth = near > 0.0 ? position.z - 2.0 * near : 0.0;\n"
-    "    gl_Position = vec4(position.xy, depth, position.z);\n"
+    "    gl_Position = vec4(position.xy * area.xy + position.z * area.zw, depth, position.z);\n"
     "}\n";
 
 static const char fragment_source[] =
@@ -51,6 +52,8 @@ bool render_open(Renderer *r)
     if (!r->program)
         return false;
     r->near_location = glGetUniformLocation(r->program, "near");
+    r->area_location = glGetUniformLocation(r->program, "area");
+    render_area(r, NULL);
     glGenVertexArrays(1, &r->vertex_array);
     glBindVertexArray(r->vertex_array);
     glGenBuffers(1, &r->vertex_buffer);
@@ -68,6 +71,12 @@ bool render_open(Renderer *r)
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &white);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     return true;
+}
+
+void render_area(Renderer *r, const float area[4])
+{
+    static const float all[4] = { 1, 1, 0, 0 };
+    memcpy(r->area, area ? area : all, sizeof r->area);
 }
 
 void render_close(Renderer *r)
@@ -371,6 +380,7 @@ static void flush(Renderer *r)
     glActiveTexture(GL_TEXTURE0);
     glUseProgram(r->program);
     glUniform1f(r->near_location, r->near);
+    glUniform4fv(r->area_location, 1, r->area);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glBindVertexArray(r->vertex_array);

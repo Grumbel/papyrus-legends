@@ -19,8 +19,8 @@ or B.
 
 - **Load state, Save state**: ten slots with date and picture. A slot in
   use has to be selected twice to replace it.
-- **Graphics**: OpenGL or the original's drawing, smooth motion and full
-  screen. With a headset also the cockpit, the mirrors, the distance of
+- **Graphics**: OpenGL or the original's drawing, smooth motion,
+  widescreen and full screen. With a headset also the cockpit, the mirrors, the distance of
   text and recentering.
 - **Sound**: volume.
 - **Controls**: triggers and steering of the gamepad.

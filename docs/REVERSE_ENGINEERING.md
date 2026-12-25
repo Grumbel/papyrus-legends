@@ -104,7 +104,8 @@ the routines that fill polygons (55A94h, 57754h) and draw sprites (3FE44h,
 with their transform, before clipping and projection, and draws them in the
 same order without a depth buffer. This keeps the game's sorting and works
 for all models and tracks without converting them. Polygons behind the
-camera are captured too, which VR needs.
+camera are captured too, which VR needs. Wide windows use what is beside the
+original's view in the same way.
 
 Pixels that the 3D view would have covered hold palette index 3, which the
 game's pictures do not use. The host puts the 3D view there, below the 2D
@@ -138,8 +139,8 @@ leans, and is upright in other gears.
 
 With 91A4Ch set, which is the driver's view, 5C5A8h compares the direction of
 a car with the view's heading. At 90 degrees or more it jumps at 5C606h and
-only draws a small picture in the mirrors (38EFCh). For VR the jump becomes a
-call to code at F8800h that does this and then goes on to draw the car.
+only draws a small picture in the mirrors (38EFCh). With OpenGL, for VR and wide
+windows, the jump becomes a call to code at F8800h that does this and then goes on to draw the car.
 
 ### Files
 

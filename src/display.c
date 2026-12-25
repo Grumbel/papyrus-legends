@@ -82,7 +82,8 @@ bool display_open(Display *d, const char *title, VrMode vr, const Settings *sett
         vr_preload();
     /* The eyes are smoothed on their own and cannot be copied to a
        multisampled window. */
-    d->has_renderer = video_open(&d->video, title, vr == VR_OFF ? SAMPLES : 0) && render_open(&d->renderer);
+    d->has_renderer = video_open(&d->video, title, settings->wide && vr == VR_OFF,
+                                 vr == VR_OFF ? SAMPLES : 0) && render_open(&d->renderer);
     if (vr == VR_OFF)
         return true;
     if (!d->has_renderer || !open_screen(d) || !open_cockpit(d)) {
@@ -107,8 +108,29 @@ void display_close(Display *d)
     video_close(&d->video);
 }
 
-/* The picture that a monitor shows, in a 4:3 area of the bound framebuffer. */
-static void draw_flat(Display *d, const SceneCapture *c, int left, int top, int width, int height)
+/* Draws a view that is as wide as the screen over the whole width of the
+   framebuffer and the height of the picture, with more of the world at the
+   sides. The 2D picture covers what is too much in the middle. */
+static void draw_wide(Display *d, const SceneCapture *c, const SceneSegment *segment, int left, int top,
+                      int width, int height, int full_width)
+{
+    const Picture *screen = &c->current->screen;
+    float across = (float)width / (float)full_width;
+    float down = (float)segment->height / (float)screen->height;
+    float middle = ((float)segment->y + (float)segment->height / 2) / (float)screen->height;
+    const float area[4] = {
+        across, down, (2 * (float)left + (float)width) / (float)full_width - 1, 1 - 2 * middle,
+    };
+    glViewport(0, top, full_width, height);
+    render_area(&d->renderer, area);
+    render_segment(&d->renderer, c, c->current, segment, d->video.colors, NULL);
+    render_area(&d->renderer, NULL);
+}
+
+/* The picture that a monitor shows, in a 4:3 area of the bound framebuffer.
+   If full_width is larger than the area, 3D views may use all of it. */
+static void draw_flat(Display *d, const SceneCapture *c, int left, int top, int width, int height,
+                      int full_width)
 {
     Video *v = &d->video;
     const Scene *scene = c->current;
@@ -121,6 +143,11 @@ static void draw_flat(Display *d, const SceneCapture *c, int left, int top, int 
     for (int i = 0; i < scene->segment_count; ++i) {
         const SceneSegment *segment = &scene->segments[i];
         video_draw(v, &segment->background, game->key_color);
+        if (!i && full_width > width && segment->width == across) {
+            draw_wide(d, c, segment, left, top, width, height, full_width);
+            glViewport(left, top, width, height);
+            continue;
+        }
         glViewport(left + segment->x * width / across,
                    top + (down - segment->y - segment->height) * height / down,
                    segment->width * width / across, segment->height * height / down);
@@ -319,7 +346,7 @@ static void draw_eyes(Display *d, const SceneCapture *c, const VrEye eyes[2], bo
         glBindFramebuffer(GL_FRAMEBUFFER, d->sample_buffer);
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT);
-        draw_flat(d, c, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+        draw_flat(d, c, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, d->sample_buffer);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, d->screen_buffer);
         glBlitFramebuffer(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT,
@@ -392,7 +419,7 @@ bool display_draw(Display *d, SceneCapture *c, Menu *menu)
         int left, top, width, height;
         video_begin(&d->video);
         video_viewport(&d->video, &left, &top, &width, &height);
-        draw_flat(d, c, left, top, width, height);
+        draw_flat(d, c, left, top, width, height, d->settings->wide ? 2 * left + width : 0);
         if (menu)
             video_draw_overlay(&d->video);
     }
@@ -402,7 +429,7 @@ bool display_draw(Display *d, SceneCapture *c, Menu *menu)
 void display_picture(Display *d, const SceneCapture *c,
                      uint32_t pixels[STATE_PICTURE_WIDTH * STATE_PICTURE_HEIGHT])
 {
-    SDL_Surface *surface = video_read(&d->video, &c->current->screen);
+    SDL_Surface *surface = video_read(&d->video, &c->current->screen, false);
     memset(pixels, 0, STATE_PICTURE_WIDTH * STATE_PICTURE_HEIGHT * sizeof *pixels);
     for (int i = 0; surface && i < STATE_PICTURE_WIDTH * STATE_PICTURE_HEIGHT; ++i) {
         /* The average of the area. */
@@ -424,7 +451,7 @@ void display_picture(Display *d, const SceneCapture *c,
 
 bool display_save(Display *d, const SceneCapture *c, const char *path)
 {
-    return video_save(&d->video, &c->current->screen, path);
+    return video_save(&d->video, &c->current->screen, d->settings->wide && !d->vr, path);
 }
 
 void display_end(Display *d)

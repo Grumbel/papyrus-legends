@@ -874,7 +874,8 @@ bool scene_take(SceneCapture *c)
 }
 
 /* From the driver's seat the game shows cars behind only in the mirrors of
-   the dashboard. For VR it has to draw them as well. */
+   the dashboard. In VR they are in view, and in a wide window the front of a
+   car alongside is, so it has to draw them as well. */
 static void draw_cars_behind(SceneCapture *c, bool enable)
 {
     uint8_t original[6] = { 0x0f, 0x83 }; /* jae */
@@ -924,7 +925,7 @@ void scene_enable(SceneCapture *c, bool enable)
     if (game_has(GAME_DRAW_POLYGON)) {
         if (patch_detours(c, enable)) {
             c->active = c->wanted = enable;
-            draw_cars_behind(c, enable && c->want_car);
+            draw_cars_behind(c, enable);
         }
         return;
     }
@@ -939,7 +940,7 @@ void scene_enable(SceneCapture *c, bool enable)
         uc_ctl_remove_cache(m->uc, address, address + 3);
     }
     c->active = c->wanted = enable;
-    draw_cars_behind(c, enable && c->want_car);
+    draw_cars_behind(c, enable);
 }
 
 void scene_reload(SceneCapture *c)
@@ -958,7 +959,7 @@ void scene_reload(SceneCapture *c)
     if (wanted != c->active)
         scene_enable(c, wanted);
     else
-        draw_cars_behind(c, c->active && c->want_car);
+        draw_cars_behind(c, c->active);
 }
 
 bool scene_open(SceneCapture *c, Machine *m)

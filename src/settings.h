@@ -9,6 +9,7 @@
 typedef struct {
     int opengl;        /* Draw the 3D views with OpenGL. */
     int smooth;        /* Motion between the game's frames. */
+    int wide;          /* 3D views fill windows that are wider than 4:3. */
     int fullscreen;
     int volume;        /* Percent. */
     int swap_triggers;

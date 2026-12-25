@@ -38,6 +38,10 @@ resolution and with motion between the game's 15 frames per second.
 The menu (F12) or `--software` switches to the original's own drawing.
 Menus, the dashboard and sparks keep the pixels of the original.
 
+In a window that is wider than 4:3, the 3D views fill it and show more of
+the world at the sides. Menus and the picture of the cockpit stay in a 4:3
+area in the middle. "Widescreen" in the menu turns this off.
+
 The game directory is never changed. Settings (`CONTROLS.CFG`,
 `CALIB.VAL` and `GAMEOPTS.CFG`) are saved in
 `$XDG_CONFIG_HOME/indycar-racing`, and all other files the game writes,

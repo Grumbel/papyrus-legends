@@ -16,6 +16,7 @@ static const struct {
 } fields[] = {
     { "opengl", offsetof(Settings, opengl), 1, 0, 1 },
     { "smooth", offsetof(Settings, smooth), 1, 0, 1 },
+    { "wide", offsetof(Settings, wide), 1, 0, 1 },
     { "fullscreen", offsetof(Settings, fullscreen), 0, 0, 1 },
     { "volume", offsetof(Settings, volume), 100, 0, 100 },
     { "swap_triggers", offsetof(Settings, swap_triggers), 0, 0, 1 },
