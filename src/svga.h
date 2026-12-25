@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
-#ifndef INDY_SVGA_H
-#define INDY_SVGA_H
+#ifndef PAPYRUS_SVGA_H
+#define PAPYRUS_SVGA_H
 
 #include "machine.h"
 #include "state.h"

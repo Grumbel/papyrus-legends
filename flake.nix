@@ -1,5 +1,5 @@
 {
-  description = "IndyCar Racing and NASCAR Racing on Linux with SDL3 and OpenGL";
+  description = "Papyrus Legends: IndyCar Racing and NASCAR Racing on Linux with SDL3 and OpenGL";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -16,8 +16,8 @@
             rev = "267ec689abd2792469698a85bec1ebb4d57254ce";
             hash = "sha256-Fj1rY3bX6nPJVT1cw8F+0MS9KjZnUqOKoWNOhJ4oCO0=";
           };
-          indycar = pkgs.stdenv.mkDerivation {
-            pname = "indycar";
+          papyrus-legends = pkgs.stdenv.mkDerivation {
+            pname = "papyrus-legends";
             version = "0.1.0";
             src = ./src;
             strictDeps = true;
@@ -27,23 +27,23 @@
               runHook preBuild
               modules="sdl3 unicorn epoxy openxr zlib"
               "$CC" -O2 -std=c17 -Wall -Wextra -I${nuked-opl3} $(pkg-config --cflags $modules) \
-                -o indycar *.c ${nuked-opl3}/opl3.c $(pkg-config --libs $modules) -lm
+                -o papyrus-legends *.c ${nuked-opl3}/opl3.c $(pkg-config --libs $modules) -lm
               runHook postBuild
             '';
             installPhase = ''
               runHook preInstall
-              install -Dm755 indycar "$out/bin/indycar"
+              install -Dm755 papyrus-legends "$out/bin/papyrus-legends"
               runHook postInstall
             '';
             # SteamVR needs these libraries. vr.c loads them from the RUNPATH.
             postFixup = ''
               patchelf --add-rpath ${pkgs.lib.makeLibraryPath [ pkgs.libuuid pkgs.libglvnd pkgs.vulkan-loader ]} \
-                "$out/bin/indycar"
+                "$out/bin/papyrus-legends"
             '';
-            meta.mainProgram = "indycar";
+            meta.mainProgram = "papyrus-legends";
           };
           dosbox = pkgs.writeShellApplication {
-            name = "indycar-dosbox";
+            name = "papyrus-legends-dosbox";
             runtimeInputs = [ pkgs.dosbox-x ];
             text = ''
               program=
@@ -53,7 +53,7 @@
                 fi
               done
               if [[ -z "$program" ]]; then
-                echo "Usage: indycar-dosbox GAME_DIRECTORY (runs the original in DOSBox-X)" >&2
+                echo "Usage: papyrus-legends-dosbox GAME_DIRECTORY (runs the original in DOSBox-X)" >&2
                 exit 2
               fi
               cd -- "$1"
@@ -61,15 +61,15 @@
             '';
           };
         in {
-          inherit indycar;
-          indycar-dosbox = dosbox;
-          default = indycar;
+          inherit papyrus-legends;
+          papyrus-legends-dosbox = dosbox;
+          default = papyrus-legends;
         });
       devShells = forLinux (system:
         let pkgs = nixpkgs.legacyPackages.${system};
         in {
           default = pkgs.mkShell {
-            inputsFrom = [ self.packages.${system}.indycar ];
+            inputsFrom = [ self.packages.${system}.papyrus-legends ];
             packages = [ (pkgs.python3.withPackages (p: [ p.capstone p.numpy p.pillow p.unicorn ])) ];
           };
         });

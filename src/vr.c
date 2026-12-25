@@ -241,7 +241,7 @@ int vr_set_samples(Vr *vr, int samples)
     int h = SDL_max(vr->eye[0].h, vr->eye[1].h);
     if ((vr->sample_mask & samples) && allocate_msaa(vr, samples, w, h))
         return 1;
-    fprintf(stderr, "indycar: VR: cannot allocate %dx MSAA at %dx%d, disabling MSAA\n", samples, w, h);
+    fprintf(stderr, "papyrus-legends: VR: cannot allocate %dx MSAA at %dx%d, disabling MSAA\n", samples, w, h);
     return 0;
 }
 
@@ -250,7 +250,7 @@ static void xr_fail(const Vr *vr, const char *what, XrResult r)
     char name[XR_MAX_RESULT_STRING_SIZE] = "";
     if (vr->instance == XR_NULL_HANDLE || XR_FAILED(xrResultToString(vr->instance, r, name)))
         snprintf(name, sizeof name, "%d", (int)r);
-    fprintf(stderr, "indycar: VR: %s: %s\n", what, name);
+    fprintf(stderr, "papyrus-legends: VR: %s: %s\n", what, name);
 }
 
 static int make_eye(Vr *vr, Eye *e, int w, int h)
@@ -278,7 +278,7 @@ static int make_eye(Vr *vr, Eye *e, int w, int h)
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     drain_gl_errors();
     if (!ok)
-        fprintf(stderr, "indycar: VR: cannot create a %dx%d framebuffer for an eye\n", w, h);
+        fprintf(stderr, "papyrus-legends: VR: cannot create a %dx%d framebuffer for an eye\n", w, h);
     (void)vr;
     return ok;
 }
@@ -298,14 +298,14 @@ static int open_runtime(Vr *vr, const char *app_name)
     int use_glx = current_glx(&glx);
     int use_egl = !use_glx && current_egl(&egl);
     if (!use_glx && !use_egl) {
-        fprintf(stderr, "indycar: VR: the window's OpenGL context is neither GLX nor EGL\n");
+        fprintf(stderr, "papyrus-legends: VR: the window's OpenGL context is neither GLX nor EGL\n");
         return 0;
     }
 
     uint32_t n = 0;
     XrResult r = xrEnumerateInstanceExtensionProperties(NULL, 0, &n, NULL);
     if (XR_FAILED(r)) {
-        fprintf(stderr, "indycar: VR: no OpenXR runtime is active (start SteamVR, Monado, "
+        fprintf(stderr, "papyrus-legends: VR: no OpenXR runtime is active (start SteamVR, Monado, "
                         "or WiVRn, or set XR_RUNTIME_JSON)\n");
         return 0;
     }
@@ -319,14 +319,14 @@ static int open_runtime(Vr *vr, const char *app_name)
     uint32_t enable_n = 0;
     int ok = 1;
     if (!has_extension(exts, n, XR_KHR_OPENGL_ENABLE_EXTENSION_NAME)) {
-        fprintf(stderr, "indycar: VR: the OpenXR runtime does not support OpenGL "
+        fprintf(stderr, "papyrus-legends: VR: the OpenXR runtime does not support OpenGL "
                         "(XR_KHR_opengl_enable)\n");
         ok = 0;
     }
     enable[enable_n++] = XR_KHR_OPENGL_ENABLE_EXTENSION_NAME;
     if (ok && use_egl) {
         if (!has_extension(exts, n, XR_MNDX_EGL_ENABLE_EXTENSION_NAME)) {
-            fprintf(stderr, "indycar: VR: the window uses EGL, which this OpenXR runtime "
+            fprintf(stderr, "papyrus-legends: VR: the window uses EGL, which this OpenXR runtime "
                             "does not support (XR_MNDX_egl_enable). Try SDL_VIDEO_DRIVER=x11.\n");
             ok = 0;
         }
@@ -339,7 +339,7 @@ static int open_runtime(Vr *vr, const char *app_name)
     XrInstanceCreateInfo ici = {.type = XR_TYPE_INSTANCE_CREATE_INFO};
     snprintf(ici.applicationInfo.applicationName, XR_MAX_APPLICATION_NAME_SIZE, "%s", app_name);
     ici.applicationInfo.applicationVersion = 1;
-    snprintf(ici.applicationInfo.engineName, XR_MAX_ENGINE_NAME_SIZE, "indycar");
+    snprintf(ici.applicationInfo.engineName, XR_MAX_ENGINE_NAME_SIZE, "papyrus-legends");
     ici.applicationInfo.apiVersion = XR_API_VERSION_1_0;
     ici.enabledExtensionCount = enable_n;
     ici.enabledExtensionNames = enable;
@@ -347,7 +347,7 @@ static int open_runtime(Vr *vr, const char *app_name)
     if (XR_FAILED(r)) {
         xr_fail(vr, "xrCreateInstance", r);
         if (r == XR_ERROR_RUNTIME_FAILURE)
-            fprintf(stderr, "indycar: VR: the runtime failed to start. Is it running? "
+            fprintf(stderr, "papyrus-legends: VR: the runtime failed to start. Is it running? "
                             "SteamVR writes the reason to Steam's logs/xrclient_*.txt.\n");
         return 0;
     }
@@ -359,7 +359,7 @@ static int open_runtime(Vr *vr, const char *app_name)
     r = xrGetSystem(vr->instance, &sgi, &vr->system);
     if (XR_FAILED(r)) {
         if (r == XR_ERROR_FORM_FACTOR_UNAVAILABLE)
-            fprintf(stderr, "indycar: VR: no headset is connected (%s)\n", ip.runtimeName);
+            fprintf(stderr, "papyrus-legends: VR: no headset is connected (%s)\n", ip.runtimeName);
         else
             xr_fail(vr, "xrGetSystem", r);
         return 0;
@@ -401,7 +401,7 @@ static int open_runtime(Vr *vr, const char *app_name)
         xr_fail(vr, "xrCreateSession", r);
         if (XR_VERSION_MAJOR(req.minApiVersionSupported) > 0) {
             const char *version = (const char *)glGetString(GL_VERSION);
-            fprintf(stderr, "indycar: VR: the runtime asks for OpenGL %d.%d, the window has %s\n",
+            fprintf(stderr, "papyrus-legends: VR: the runtime asks for OpenGL %d.%d, the window has %s\n",
                     (int)XR_VERSION_MAJOR(req.minApiVersionSupported),
                     (int)XR_VERSION_MINOR(req.minApiVersionSupported), version ? version : "?");
         }
@@ -450,7 +450,7 @@ static int open_runtime(Vr *vr, const char *app_name)
     else if (have_rgba)
         format = GL_RGBA8;
     if (format != GL_SRGB8_ALPHA8)
-        fprintf(stderr, "indycar: VR: the runtime offers no sRGB format (using 0x%llx). "
+        fprintf(stderr, "papyrus-legends: VR: the runtime offers no sRGB format (using 0x%llx). "
                         "Colors may be off.\n", (unsigned long long)format);
 
     for (int i = 0; i < 2; i++) {
@@ -494,7 +494,7 @@ Vr *vr_open(const char *app_name, int simulate)
 {
     const char *version = (const char *)glGetString(GL_VERSION);
     if (version && strncmp(version, "OpenGL ES", 9) == 0) {
-        fprintf(stderr, "indycar: VR needs desktop OpenGL, the window has %s\n", version);
+        fprintf(stderr, "papyrus-legends: VR needs desktop OpenGL, the window has %s\n", version);
         return NULL;
     }
     Vr *vr = calloc(1, sizeof *vr);
@@ -636,10 +636,10 @@ static void recenter(Vr *vr)
 
 static void sim_eyes(VrEye eye[2])
 {
-    /* INDY_VR_LOOK=YAW[,PITCH[,RIGHT,UP,BACK]] turns the head left and up in
+    /* PAPYRUS_VR_LOOK=YAW[,PITCH[,RIGHT,UP,BACK]] turns the head left and up in
      * degrees and moves it in metres. */
     float yaw = 0, pitch = 0, x = 0, y = 0, z = 0;
-    const char *look = getenv("INDY_VR_LOOK");
+    const char *look = getenv("PAPYRUS_VR_LOOK");
     if (look && sscanf(look, "%f,%f,%f,%f,%f", &yaw, &pitch, &x, &y, &z) > 0) {
         yaw *= SDL_PI_F / 180;
         pitch *= SDL_PI_F / 180;

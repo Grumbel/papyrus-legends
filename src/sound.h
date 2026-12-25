@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
-#ifndef INDY_SOUND_H
-#define INDY_SOUND_H
+#ifndef PAPYRUS_SOUND_H
+#define PAPYRUS_SOUND_H
 
 #include <stdbool.h>
 #include <stdint.h>

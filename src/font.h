@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
-#ifndef INDY_FONT_H
-#define INDY_FONT_H
+#ifndef PAPYRUS_FONT_H
+#define PAPYRUS_FONT_H
 
 #include <stdint.h>
 

@@ -139,7 +139,7 @@ static bool real_mode_interrupt(void *user, int vector, Registers *r)
         r->ebx = REAL_TRANSFER_AREA;
         return true;
     }
-    fprintf(stderr, "indycar: unsupported real-mode interrupt %02x (eax=%08x)\n", vector, r->eax);
+    fprintf(stderr, "papyrus-legends: unsupported real-mode interrupt %02x (eax=%08x)\n", vector, r->eax);
     r->flags = CARRY;
     return true;
 }
@@ -241,7 +241,7 @@ static void on_interrupt(uc_engine *uc, uint32_t vector, void *user)
     default: {
         uint32_t eip;
         uc_reg_read(uc, UC_X86_REG_EIP, &eip);
-        fprintf(stderr, "indycar: unexpected interrupt %02x at %08x (image %08x)\n", vector, eip,
+        fprintf(stderr, "papyrus-legends: unexpected interrupt %02x at %08x (image %08x)\n", vector, eip,
                 eip - IMAGE_DELTA);
         m->exited = true;
         m->exit_code = 1;
@@ -562,7 +562,7 @@ static bool on_invalid(uc_engine *uc, uc_mem_type type, uint64_t address, int si
     (void)user;
     uint32_t eip;
     uc_reg_read(uc, UC_X86_REG_EIP, &eip);
-    fprintf(stderr, "indycar: invalid memory access %d to %08llx (%d bytes) at %08x (image %08x)\n",
+    fprintf(stderr, "papyrus-legends: invalid memory access %d to %08llx (%d bytes) at %08x (image %08x)\n",
             (int)type, (unsigned long long)address, size, eip, eip - IMAGE_DELTA);
     return false;
 }
@@ -689,7 +689,7 @@ static bool run(Host *h, uint32_t entry)
         uc_err error = uc_emu_start(m->uc, eip, 0xffffffff, 0, 0);
         if (error) {
             uc_reg_read(m->uc, UC_X86_REG_EIP, &eip);
-            fprintf(stderr, "indycar: CPU stopped at %08x (image %08x): %s\n", eip,
+            fprintf(stderr, "papyrus-legends: CPU stopped at %08x (image %08x): %s\n", eip,
                     eip - IMAGE_DELTA, uc_strerror(error));
             return false;
         }
@@ -716,7 +716,7 @@ static bool run(Host *h, uint32_t entry)
     return true;
 }
 
-/* INDY_WATCH=ADDRESS[,ADDRESS...] logs executed instructions and memory
+/* PAPYRUS_WATCH=ADDRESS[,ADDRESS...] logs executed instructions and memory
    writes at image addresses. */
 static void on_watch(uc_engine *uc, uint64_t address, uint32_t size, void *user)
 {
@@ -846,7 +846,7 @@ static void add_game_hook(Host *h, GameAddress place, uc_cb_hookcode_t callback)
 static void add_game_hooks(Host *h)
 {
     if (!h->known) {
-        fprintf(stderr, "indycar: this release is unknown, so 3D and analog driving are off\n");
+        fprintf(stderr, "papyrus-legends: this release is unknown, so 3D and analog driving are off\n");
         return;
     }
     add_game_hook(h, GAME_CONTROLS, on_controls);
@@ -971,7 +971,7 @@ static uint8_t *read_file(const char *path, size_t *size)
         }
     }
     if (!data)
-        fprintf(stderr, "indycar: could not read %s\n", path);
+        fprintf(stderr, "papyrus-legends: could not read %s\n", path);
     fclose(file);
     return data;
 }
@@ -1285,7 +1285,7 @@ static unsigned show(Window *w)
         if (display_draw(d, &h->capture, w->menu.depth ? &w->menu : NULL)) {
             if (shot) {
                 if (!display_save(d, &h->capture, h->shot))
-                    fprintf(stderr, "indycar: %s: %s\n", h->shot, SDL_GetError());
+                    fprintf(stderr, "papyrus-legends: %s: %s\n", h->shot, SDL_GetError());
                 SDL_LockMutex(h->lock);
                 h->shot_wanted = false;
                 SDL_SignalCondition(h->shot_saved);
@@ -1310,7 +1310,7 @@ static void usage(void)
 {
     puts("Run the DOS version of IndyCar Racing, IndyCar Racing II, NASCAR Racing or\n"
          "NASCAR Racing 2 on Linux.\n\n"
-         "Usage: indycar [OPTIONS] GAME_DIRECTORY|GAME.EXE [DOS_ARGUMENTS...]\n\n"
+         "Usage: papyrus-legends [OPTIONS] GAME_DIRECTORY|GAME.EXE [DOS_ARGUMENTS...]\n\n"
          "  --fullscreen    Start in fullscreen mode.\n"
          "  --mute          Run without sound.\n"
          "  --software      Draw the 3D views like the original.\n"
@@ -1321,7 +1321,7 @@ static void usage(void)
          "F12 opens a menu with save states and settings.\n\n"
          "Settings are kept in $XDG_CONFIG_HOME, in indycar-racing, indycar-racing-2,\n"
          "nascar-racing or nascar-racing-2. Other files that the game writes are in\n"
-         "$XDG_STATE_HOME. The game directory is never changed. INDY_TRACE=1 logs DOS calls.");
+         "$XDG_STATE_HOME. The game directory is never changed. PAPYRUS_TRACE=1 logs DOS calls.");
 }
 
 /* The game in a directory, whatever the case of its name. */
@@ -1386,7 +1386,7 @@ int main(int argc, char **argv)
     if (S_ISDIR(info.st_mode)) {
         program = find_program(directory);
         if (!program) {
-            fprintf(stderr, "indycar: no INDYCAR.EXE, NASCAR.EXE or NASCAR2.EXE in %s\n", directory);
+            fprintf(stderr, "papyrus-legends: no INDYCAR.EXE, NASCAR.EXE or NASCAR2.EXE in %s\n", directory);
             return 1;
         }
     } else {
@@ -1424,8 +1424,8 @@ int main(int argc, char **argv)
         return 1;
     h->program = state_checksum(file, size);
     free(file);
-    h->machine.trace = getenv("INDY_TRACE") != NULL;
-    int changed = getenv("INDY_NO_UNPATCH") ? 0 : unpatch_code(&h->machine, &image, &image.end);
+    h->machine.trace = getenv("PAPYRUS_TRACE") != NULL;
+    int changed = getenv("PAPYRUS_NO_UNPATCH") ? 0 : unpatch_code(&h->machine, &image, &image.end);
     if (h->machine.trace)
         fprintf(stderr, "rewrote %d self-modified instructions\n", changed);
     free(image.fixups);
@@ -1434,7 +1434,7 @@ int main(int argc, char **argv)
 
     SDL_SetAppMetadata(title, "0.1.0", name);
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
-        fprintf(stderr, "indycar: SDL: %s\n", SDL_GetError());
+        fprintf(stderr, "papyrus-legends: SDL: %s\n", SDL_GetError());
         return 1;
     }
     static Display display;
@@ -1446,7 +1446,7 @@ int main(int argc, char **argv)
     if (SDL_asprintf(&w->settings_path, "%s/port.settings", config) < 0 ||
         SDL_asprintf(&w->menu.directory, "%s/savestates", state) < 0 ||
         !dos_make_directories(w->menu.directory)) {
-        fprintf(stderr, "indycar: cannot create the directory for save states\n");
+        fprintf(stderr, "papyrus-legends: cannot create the directory for save states\n");
         return 1;
     }
     settings_load(&w->settings, w->settings_path);
@@ -1484,7 +1484,7 @@ int main(int argc, char **argv)
 
     work_around_loope(h, image.end);
     add_game_hooks(h);
-    add_watches(h, getenv("INDY_WATCH"));
+    add_watches(h, getenv("PAPYRUS_WATCH"));
     h->countdown = CLOCK_INTERVAL;
     h->pit_control = 0x36;
     h->entry = image.entry;

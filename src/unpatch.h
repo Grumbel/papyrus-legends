@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
-#ifndef INDY_UNPATCH_H
-#define INDY_UNPATCH_H
+#ifndef PAPYRUS_UNPATCH_H
+#define PAPYRUS_UNPATCH_H
 
 #include "le.h"
 #include "machine.h"

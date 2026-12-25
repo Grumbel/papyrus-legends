@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
-#ifndef INDY_DOS_H
-#define INDY_DOS_H
+#ifndef PAPYRUS_DOS_H
+#define PAPYRUS_DOS_H
 
 #include <dirent.h>
 

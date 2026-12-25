@@ -47,7 +47,7 @@ char *dos_user_directory(const char *variable, const char *fallback, const char 
     } else {
         base = getenv("HOME");
         if (!base || *base != '/') {
-            fprintf(stderr, "indycar: neither %s nor HOME is an absolute path\n", variable);
+            fprintf(stderr, "papyrus-legends: neither %s nor HOME is an absolute path\n", variable);
             return NULL;
         }
     }
@@ -55,7 +55,7 @@ char *dos_user_directory(const char *variable, const char *fallback, const char 
     if (asprintf(&path, "%s%s/%s", base, fallback, name) < 0)
         return NULL;
     if (!dos_make_directories(path)) {
-        fprintf(stderr, "indycar: %s: %s\n", path, strerror(errno));
+        fprintf(stderr, "papyrus-legends: %s: %s\n", path, strerror(errno));
         free(path);
         return NULL;
     }
@@ -264,7 +264,7 @@ bool dos_state(Dos *dos, State *s)
                 lseek(handles[i], positions[i], SEEK_SET);
                 continue;
             }
-            fprintf(stderr, "indycar: %s: %s\n", paths[i], strerror(errno));
+            fprintf(stderr, "papyrus-legends: %s: %s\n", paths[i], strerror(errno));
             while (i-- > 0)
                 if (handles[i] >= 0)
                     close(handles[i]);
@@ -751,7 +751,7 @@ void dos_interrupt(Dos *dos, Machine *m, Registers *r)
             r->eax = 0x4734ffff;
         break;
     default:
-        fprintf(stderr, "indycar: unsupported DOS function %02x (eax=%08x)\n", function, r->eax);
+        fprintf(stderr, "papyrus-legends: unsupported DOS function %02x (eax=%08x)\n", function, r->eax);
         error = ERROR_FUNCTION;
     }
 

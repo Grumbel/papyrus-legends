@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
-#ifndef INDY_RENDER_H
-#define INDY_RENDER_H
+#ifndef PAPYRUS_RENDER_H
+#define PAPYRUS_RENDER_H
 
 #include "cockpit.h"
 #include "scene.h"

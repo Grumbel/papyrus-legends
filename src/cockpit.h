@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
-#ifndef INDY_COCKPIT_H
-#define INDY_COCKPIT_H
+#ifndef PAPYRUS_COCKPIT_H
+#define PAPYRUS_COCKPIT_H
 
 #include <stdbool.h>
 #include <stdint.h>

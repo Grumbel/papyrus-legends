@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
-#ifndef INDY_PAD_H
-#define INDY_PAD_H
+#ifndef PAPYRUS_PAD_H
+#define PAPYRUS_PAD_H
 
 #include "input.h"
 #include "machine.h"

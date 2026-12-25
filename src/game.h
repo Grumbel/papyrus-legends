@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
-#ifndef INDY_GAME_H
-#define INDY_GAME_H
+#ifndef PAPYRUS_GAME_H
+#define PAPYRUS_GAME_H
 
 #include "machine.h"
 

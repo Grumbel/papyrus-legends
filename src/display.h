@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
-#ifndef INDY_DISPLAY_H
-#define INDY_DISPLAY_H
+#ifndef PAPYRUS_DISPLAY_H
+#define PAPYRUS_DISPLAY_H
 
 #include "cockpit.h"
 #include "menu.h"

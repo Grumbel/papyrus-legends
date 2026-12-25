@@ -72,7 +72,7 @@ bool le_load(const uint8_t *file, size_t size, uint8_t *memory, size_t memory_si
     *image = (LeImage){0};
     size_t mz, le;
     if (!find_header(&in, &mz, &le)) {
-        fprintf(stderr, "indycar: no DOS/4G LE program in the executable\n");
+        fprintf(stderr, "papyrus-legends: no DOS/4G LE program in the executable\n");
         return false;
     }
 
@@ -175,6 +175,6 @@ bool le_load(const uint8_t *file, size_t size, uint8_t *memory, size_t memory_si
         return true;
 
 invalid:
-    fprintf(stderr, "indycar: the LE program is damaged or uses unsupported features\n");
+    fprintf(stderr, "papyrus-legends: the LE program is damaged or uses unsupported features\n");
     return false;
 }

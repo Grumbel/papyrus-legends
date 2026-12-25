@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
-#ifndef INDY_CAR_H
-#define INDY_CAR_H
+#ifndef PAPYRUS_CAR_H
+#define PAPYRUS_CAR_H
 
 #include "scene.h"
 

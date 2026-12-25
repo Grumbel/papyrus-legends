@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
-#ifndef INDY_SCENE_H
-#define INDY_SCENE_H
+#ifndef PAPYRUS_SCENE_H
+#define PAPYRUS_SCENE_H
 
 #include <SDL3/SDL.h>
 

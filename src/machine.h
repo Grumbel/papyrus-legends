@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
-#ifndef INDY_MACHINE_H
-#define INDY_MACHINE_H
+#ifndef PAPYRUS_MACHINE_H
+#define PAPYRUS_MACHINE_H
 
 #include <stdbool.h>
 #include <stdint.h>

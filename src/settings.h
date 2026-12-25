@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
-#ifndef INDY_SETTINGS_H
-#define INDY_SETTINGS_H
+#ifndef PAPYRUS_SETTINGS_H
+#define PAPYRUS_SETTINGS_H
 
 #include <stdbool.h>
 

@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
-#ifndef INDY_MENU_H
-#define INDY_MENU_H
+#ifndef PAPYRUS_MENU_H
+#define PAPYRUS_MENU_H
 
 #include "settings.h"
 #include "state.h"

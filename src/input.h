@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
-#ifndef INDY_INPUT_H
-#define INDY_INPUT_H
+#ifndef PAPYRUS_INPUT_H
+#define PAPYRUS_INPUT_H
 
 #include <stdbool.h>
 #include <stdint.h>

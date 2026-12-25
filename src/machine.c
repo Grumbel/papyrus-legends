@@ -169,14 +169,14 @@ bool machine_init(Machine *m, const char *program, const char *arguments)
     m->memory = mmap(NULL, MEMORY_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (m->memory == MAP_FAILED) {
         m->memory = NULL;
-        perror("indycar: guest memory");
+        perror("papyrus-legends: guest memory");
         return false;
     }
     uc_err error = uc_open(UC_ARCH_X86, UC_MODE_32, &m->uc);
     if (!error)
         error = uc_mem_map_ptr(m->uc, 0, MEMORY_SIZE, UC_PROT_ALL, m->memory);
     if (error) {
-        fprintf(stderr, "indycar: Unicorn: %s\n", uc_strerror(error));
+        fprintf(stderr, "papyrus-legends: Unicorn: %s\n", uc_strerror(error));
         return false;
     }
 
@@ -401,7 +401,7 @@ void dpmi_interrupt(Machine *m, Registers *r, RealModeInterrupt real_mode, void 
         break;
     }
     default:
-        fprintf(stderr, "indycar: unsupported DPMI function %04x\n", function);
+        fprintf(stderr, "papyrus-legends: unsupported DPMI function %04x\n", function);
         failed = true;
     }
     r->flags = failed ? r->flags | CARRY : r->flags & ~(uint32_t)CARRY;

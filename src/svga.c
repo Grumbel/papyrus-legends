@@ -30,7 +30,7 @@ static void mode_information(Machine *m, uint32_t at)
 /* Version 1.2 of the standard, which has no linear frame buffer. */
 static void card_information(Machine *m, uint32_t at)
 {
-    static const char name[] = "indycar";
+    static const char name[] = "papyrus-legends";
     enum { MODES = 0x100, NAME = 0x110 }; /* In the reserved part. */
     if (at > 0xffff0 || at & 15)
         return;

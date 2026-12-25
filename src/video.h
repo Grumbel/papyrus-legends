@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
-#ifndef INDY_VIDEO_H
-#define INDY_VIDEO_H
+#ifndef PAPYRUS_VIDEO_H
+#define PAPYRUS_VIDEO_H
 
 #include <stdbool.h>
 #include <stdint.h>

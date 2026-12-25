@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
-#ifndef INDY_VR_H
-#define INDY_VR_H
+#ifndef PAPYRUS_VR_H
+#define PAPYRUS_VR_H
 
 /* The native OpenXR backend. Each eye is drawn into a
  * framebuffer of its own and copied into the runtime's swapchain. The

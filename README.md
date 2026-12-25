@@ -1,8 +1,8 @@
-# IndyCar Racing and NASCAR Racing on Linux
+# Papyrus Legends
 
-An SDL3 host for the DOS releases of four games by Papyrus: IndyCar Racing
-(1993), NASCAR Racing (1994), IndyCar Racing II (1995) and NASCAR Racing 2
-(1996).
+Papyrus Legends is an SDL3 host that runs the DOS releases of four games by
+Papyrus on Linux: IndyCar Racing (1993), NASCAR Racing (1994), IndyCar
+Racing II (1995) and NASCAR Racing 2 (1996).
 Unicorn runs the original 32-bit code while the host provides the DOS,
 DPMI, VGA, VESA, keyboard, mouse, joystick, timer, Sound Blaster and OPL
 services it needs.
@@ -99,9 +99,9 @@ SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy nix run . -- --script /tmp/test.
 ```
 
 `--vr-sim` draws for a headset without having one, and the window shows
-the left eye. `INDY_VR_LOOK=YAW,PITCH,RIGHT,UP,BACK` moves that headset, in
+the left eye. `PAPYRUS_VR_LOOK=YAW,PITCH,RIGHT,UP,BACK` moves that headset, in
 degrees and metres.
 
-`INDY_TRACE=1` logs DOS calls. `INDY_WATCH=ADDRESS,...` logs when
+`PAPYRUS_TRACE=1` logs DOS calls. `PAPYRUS_WATCH=ADDRESS,...` logs when
 instructions at the given image addresses run and when memory there is
 written.

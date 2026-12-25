@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
-#ifndef INDY_STATE_H
-#define INDY_STATE_H
+#ifndef PAPYRUS_STATE_H
+#define PAPYRUS_STATE_H
 
 #include <stdbool.h>
 #include <stddef.h>

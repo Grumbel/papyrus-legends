@@ -1,7 +1,8 @@
 # AGENTS.md
 
-An SDL3 host that runs the DOS versions of IndyCar Racing, IndyCar
-Racing II, NASCAR Racing and NASCAR Racing 2 on Linux through Unicorn. README.md describes its use, and
+Papyrus Legends is an SDL3 host that runs the DOS versions of IndyCar
+Racing, IndyCar Racing II, NASCAR Racing and NASCAR Racing 2 on Linux
+through Unicorn. README.md describes its use, and
 docs/REVERSE_ENGINEERING.md the original executables.
 
 - The game data is `../IndyCar-Racing_DOS_EN_eXoDOS-Release.zip`. Unpack
