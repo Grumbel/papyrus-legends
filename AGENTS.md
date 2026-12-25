@@ -27,6 +27,7 @@ docs/REVERSE_ENGINEERING.md the original executable.
 - `game.h`: addresses inside the game.
 - `scene.c`: captures what the game draws in 3D, and hands scenes to the
   main thread.
+- `car.c`: reads the model of the player's car for VR.
 - `render.c`: draws scenes with OpenGL and interpolates motion.
 - `video.c`: the window and the 2D picture.
 - `display.c`: combines 2D and 3D for the window and the headset.

@@ -164,6 +164,7 @@ static void draw_eyes(Display *d, const SceneCapture *c, const VrEye eyes[2])
         if (seated) {
             for (int k = 0; k < scene->segment_count; ++k)
                 render_segment(&d->renderer, c, scene, &scene->segments[k], d->video.colors, &eye);
+            render_car(&d->renderer, c, scene, d->video.colors, &eye);
             draw_cockpit(d, scene, &eye);
         } else {
             double half = screen_width / 2 * units_per_metre, distance = screen_distance * units_per_metre;

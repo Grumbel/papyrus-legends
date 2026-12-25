@@ -110,6 +110,19 @@ game's pictures do not use. The host puts the 3D view there, below the 2D
 picture. To interpolate, it matches the transforms of two frames by their
 records and shows the motion from the previous to the current one.
 
+### The player's car
+
+The driver's view leaves the player's car out of the list of cars and only
+draws its front wheels (38CC8h), at 17200, +-17497, -8500 from the eyes. In
+the car's model they are at 32284, +-17497, -2253, so the eyes are at 15084,
+0, 6247. 83B28h points to the player's model. 5C5A8h draws any car: it writes
+position, steering and rotation into the model and picks wheels for the speed.
+
+For VR, the host reads the model's display list itself at the time of the
+wheels, and keeps the BSP tree with its planes. The renderer walks the tree
+for each eye, so the order is right wherever the head is. The helmet, the
+only sprites of the model, is left out.
+
 ### Files
 
 - `.mip`, textures: from byte 4, threshold, stride, height, number of

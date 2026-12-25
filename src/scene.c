@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdlib.h>
 
+#include "car.h"
 #include "game.h"
 
 enum { PORT_FLAT = 0xe0, PORT_TEXTURED, PORT_SPRITE, PORT_COLORED_SPRITE, SLOT_COUNT = 4096 };
@@ -103,12 +104,40 @@ static int add_matrix(Scene *s, SceneMatrix matrix)
     return s->matrix_count++;
 }
 
+static void add_car_item(Scene *s, SceneItem item)
+{
+    s->car_items = grow(s->car_items, s->car_item_count, &s->car_item_space, sizeof *s->car_items);
+    s->car_items[s->car_item_count++] = item;
+}
+
+static int add_node(Scene *s, SceneNode node)
+{
+    s->nodes = grow(s->nodes, s->node_count, &s->node_space, sizeof *s->nodes);
+    s->nodes[s->node_count] = node;
+    return s->node_count++;
+}
+
+static void add_link(Scene *s, int node)
+{
+    s->links = grow(s->links, s->link_count, &s->link_space, sizeof *s->links);
+    s->links[s->link_count++] = node;
+}
+
+static void clear_view(Scene *s)
+{
+    s->segment_count = s->item_count = s->vertex_count = s->matrix_count = 0;
+    s->car_item_count = s->node_count = s->link_count = 0;
+    s->car = -1;
+    s->driver = false;
+}
+
 static void copy_view(Scene *to, const Scene *from)
 {
+    clear_view(to);
     to->driver = from->driver;
+    to->car = from->car;
     to->segment_count = from->segment_count;
     memcpy(to->segments, from->segments, (size_t)from->segment_count * sizeof *to->segments);
-    to->vertex_count = to->matrix_count = to->item_count = 0;
     for (int i = 0; i < from->vertex_count; ++i) {
         const SceneVertex *v = &from->vertices[i];
         add_vertex(to, v->x, v->y, v->z, v->u, v->v);
@@ -119,6 +148,12 @@ static void copy_view(Scene *to, const Scene *from)
         to->items = grow(to->items, to->item_count, &to->item_space, sizeof *to->items);
         to->items[to->item_count++] = from->items[i];
     }
+    for (int i = 0; i < from->car_item_count; ++i)
+        add_car_item(to, from->car_items[i]);
+    for (int i = 0; i < from->node_count; ++i)
+        add_node(to, from->nodes[i]);
+    for (int i = 0; i < from->link_count; ++i)
+        add_link(to, from->links[i]);
 }
 
 /* Textures */
@@ -258,6 +293,13 @@ static void open_segment(SceneCapture *c)
     c->segment_view = view;
 }
 
+/* The view's own matrix scales the axes. Its other elements shift the center. */
+Transform scene_view_base(const Machine *m)
+{
+    uint32_t base = load32(m, game32(m, GAME_VIEW) + 0x20);
+    return base >= IMAGE_DELTA ? load_transform(m, base - IMAGE_DELTA, 0) : (Transform){ 0 };
+}
+
 static int record_matrix(SceneCapture *c, uint32_t record, uint32_t key, int parent)
 {
     const Machine *m = c->machine;
@@ -266,10 +308,7 @@ static int record_matrix(SceneCapture *c, uint32_t record, uint32_t key, int par
         .parent = parent,
         .key = key,
     };
-    /* The view's own matrix scales the axes. Its other elements shift the center. */
-    uint32_t base = load32(m, game32(m, GAME_VIEW) + 0x20);
-    if (base >= IMAGE_DELTA)
-        matrix.base = load_transform(m, base - IMAGE_DELTA, 0);
+    matrix.base = scene_view_base(m);
     int index = add_matrix(c->writing, matrix);
     int slot = 0;
     while (slot < c->record_count && c->records[slot].record != record)
@@ -307,8 +346,12 @@ void scene_push(SceneCapture *c, uint32_t address)
     uc_reg_read(m->uc, UC_X86_REG_ESP, &esp);
     uc_reg_read(m->uc, UC_X86_REG_ESI, &esi);
     uint32_t caller = load32(m, esp);
-    if (caller == GAME_WHEEL_RETURN + IMAGE_DELTA)
+    if (caller == GAME_WHEEL_RETURN + IMAGE_DELTA) {
         c->writing->driver = true;
+        if (c->want_car && c->writing->car < 0)
+            car_capture(c, load32(m, esp + 8), load32(m, esp + 4));
+    }
+    c->wheel = caller == GAME_WHEEL_RETURN + IMAGE_DELTA || caller == GAME_WHEEL2_RETURN + IMAGE_DELTA;
     if (address == GAME_PUSH_CAMERA)
         c->next_key = caller << 1 | 1;
     else /* The display list operation has pushed its own address. */
@@ -333,7 +376,7 @@ static SceneItem *add_item(SceneCapture *c)
     s->items = grow(s->items, s->item_count, &s->item_space, sizeof *s->items);
     SceneItem *item = &s->items[s->item_count++];
     ++s->segments[s->segment_count - 1].count;
-    *item = (SceneItem){ .first = s->vertex_count, .matrix = matrix, .texture = -1 };
+    *item = (SceneItem){ .first = s->vertex_count, .matrix = matrix, .texture = -1, .wheel = c->wheel };
     return item;
 }
 
@@ -345,6 +388,45 @@ static void add_game_vertex(SceneCapture *c, uint32_t address)
     add_vertex(c->writing, (float)(int32_t)load32(m, address + 4), (float)(int32_t)load32(m, address + 8),
                (float)(int32_t)load32(m, address + 12), (int16_t)load16(m, address + 16),
                (int16_t)load16(m, address + 18));
+}
+
+static void add_polygon(SceneCapture *c, uint32_t address)
+{
+    const Machine *m = c->machine;
+    uint32_t count = load32(m, address) + 1; /* The first vertex is not counted. */
+    if (count > 64 || !readable(address, 4 * count + 4))
+        return;
+    for (uint32_t i = 0; i < count; ++i)
+        add_game_vertex(c, load32(m, address + 4 + 4 * i));
+}
+
+int scene_add_matrix(SceneCapture *c, const SceneMatrix *matrix)
+{
+    return add_matrix(c->writing, *matrix);
+}
+
+int scene_add_node(SceneCapture *c, const SceneNode *node)
+{
+    return add_node(c->writing, *node);
+}
+
+void scene_add_link(SceneCapture *c, int node)
+{
+    add_link(c->writing, node);
+}
+
+int scene_add_car_polygon(SceneCapture *c, uint32_t address, int matrix, uint32_t texture, uint8_t color)
+{
+    Scene *s = c->writing;
+    SceneItem item = { .first = s->vertex_count, .matrix = matrix, .texture = -1, .color = color };
+    if (!readable(address, 12))
+        return -1;
+    add_polygon(c, address);
+    item.count = s->vertex_count - item.first;
+    if (texture)
+        item.texture = find_texture(c, texture, false, false);
+    add_car_item(s, item);
+    return s->car_item_count - 1;
 }
 
 bool scene_port(SceneCapture *c, unsigned port)
@@ -365,11 +447,7 @@ bool scene_port(SceneCapture *c, unsigned port)
         double scale = (int32_t)load32(m, esi + 4) * ((int32_t)game32(m, GAME_VIEW_SCALE) / 65536.0);
         add_vertex(c->writing, (float)scale, 0, 0, 0, 0);
     } else {
-        uint32_t count = load32(m, esi) + 1; /* The first vertex is not counted. */
-        if (count > 64 || !readable(esi, 4 * count + 4))
-            return true;
-        for (uint32_t i = 0; i < count; ++i)
-            add_game_vertex(c, load32(m, esi + 4 + 4 * i));
+        add_polygon(c, esi);
         if (port == PORT_TEXTURED)
             item->texture = find_texture(c, game32(m, GAME_TEXTURE), false, false);
         else
@@ -426,8 +504,7 @@ void scene_publish(SceneCapture *c, const uint8_t *screen, const uint8_t dac[768
     SDL_UnlockMutex(c->lock);
 
     s = c->writing;
-    s->segment_count = s->item_count = s->vertex_count = s->matrix_count = 0;
-    s->driver = false;
+    clear_view(s);
     c->segment_open = false;
     c->record_count = 0;
     ++c->frame;
@@ -471,6 +548,8 @@ bool scene_open(SceneCapture *c, Machine *m)
     c->machine = m;
     c->lock = SDL_CreateMutex();
     c->slots = SDL_calloc(SLOT_COUNT, sizeof *c->slots);
+    for (size_t i = 0; i < SDL_arraysize(c->scenes); ++i)
+        c->scenes[i].car = -1;
     c->writing = &c->scenes[0];
     c->frame = 1;
     return c->lock && c->slots;
@@ -482,6 +561,9 @@ void scene_close(SceneCapture *c)
         SDL_free(c->scenes[i].items);
         SDL_free(c->scenes[i].vertices);
         SDL_free(c->scenes[i].matrices);
+        SDL_free(c->scenes[i].car_items);
+        SDL_free(c->scenes[i].nodes);
+        SDL_free(c->scenes[i].links);
     }
     for (int i = 0; i < c->texture_count; ++i) {
         SDL_free(c->textures[i]->pixels);

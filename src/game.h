@@ -22,6 +22,7 @@ enum {
     GAME_PUSH_OBJECT = 0x54f7f,
     GAME_PUSHED = 0x550da,         /* End of both, the matrix is ready. */
     GAME_WHEEL_RETURN = 0x38e19,   /* The driver's view pushes a front wheel. */
+    GAME_WHEEL2_RETURN = 0x38e67,  /* And the other one. */
     GAME_OBJECT_RETURN = 0x4019f,  /* The display list pushes an object. */
 
     /* Drawing state. */
@@ -38,6 +39,27 @@ enum {
     GAME_TEXTURE = 0xbc7f0,
     GAME_COLOR = 0xbc814,
     GAME_BACK_BUFFER = 0xbe12c,
+
+    /* The player's car. Pointers to pointers to display lists. */
+    GAME_CAR_MODEL = 0x83b28,
+    GAME_WHEEL_REAR_RIGHT = 0xdfafc, /* Operations that place the wheels. */
+    GAME_WHEEL_REAR_LEFT = 0xdfb00,
+    GAME_WHEEL_FRONT_RIGHT = 0xdfb3c,
+    GAME_WHEEL_FRONT_LEFT = 0xdfb40,
+    GAME_WHEEL_FRONT_FAST = 0xdfb24, /* Wheels by speed or for low detail. */
+    GAME_WHEEL_FRONT_SLOW = 0xdfb28,
+    GAME_WHEEL_REAR_FAST = 0xdfb30,
+    GAME_WHEEL_REAR_SLOW = 0xdfb34,
+    GAME_WHEEL_REAR_STILL = 0xdfb38,
+    GAME_WHEEL_REAR_SIMPLE = 0xdfb48,
+    GAME_WHEEL_FRONT_SIMPLE = 0xdfb4c,
+    GAME_WHEEL_SPIN = 0x7bda0,
+    GAME_WHEEL_LIFT_LEFT = 0x90fd0,
+    GAME_WHEEL_LIFT_RIGHT = 0x90fd4,
+    GAME_WHEEL_STEER = 0x90fd8,
+    GAME_DRIVER = 0x7bd80,           /* Pointer to the player's record. */
+    GAME_DRIVER_WHEELS = 0x9b,       /* In it, bits for lost wheels. */
+    GAME_TEXTURED_DETAIL = 0x74c20,
 
     /* Control settings: device, then key or direction. */
     GAME_STEER_DEVICE = 0x63348,

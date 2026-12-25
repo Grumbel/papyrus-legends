@@ -380,8 +380,58 @@ void render_segment(Renderer *r, const SceneCapture *c, const Scene *scene,
     set_palette(r, colors);
     glActiveTexture(GL_TEXTURE0);
     r->vertex_count = r->batch_count = 0;
-    for (int i = 0; i < segment->count; ++i)
-        add_item(r, c, scene, segment, &scene->items[segment->first + i], eye);
+    for (int i = 0; i < segment->count; ++i) {
+        const SceneItem *item = &scene->items[segment->first + i];
+        /* render_car draws all wheels. */
+        if (!eye || !item->wheel || scene->car < 0)
+            add_item(r, c, scene, segment, item, eye);
+    }
+    flush(r);
+}
+
+typedef struct {
+    Renderer *renderer;
+    const SceneCapture *capture;
+    const Scene *scene;
+    const Transform *eye;
+    double seat[3];     /* The eye in the camera's axes. */
+    int matrix;
+    double position[3]; /* The eye in the axes of the matrix. */
+} CarWalk;
+
+static void add_node(CarWalk *w, int index)
+{
+    const Scene *s = w->scene;
+    const SceneNode *node = &s->nodes[index];
+    if (node->item >= 0) {
+        add_item(w->renderer, w->capture, s, &s->segments[0], &s->car_items[node->item], w->eye);
+        return;
+    }
+    if (node->matrix != w->matrix) {
+        Transform t = transform_inverse(&w->renderer->cameras[node->matrix]);
+        for (int i = 0; i < 3; ++i)
+            w->position[i] = t.rotation[3 * i] * w->seat[0] + t.rotation[3 * i + 1] * w->seat[1] +
+                             t.rotation[3 * i + 2] * w->seat[2] + t.position[i];
+        w->matrix = node->matrix;
+    }
+    const double *n = node->plane, *p = w->position;
+    bool front = n[0] * p[0] + n[1] * p[1] + n[2] * p[2] + n[3] >= 0;
+    int first = front ? node->front : node->back, count = front ? node->front_count : node->back_count;
+    for (int i = 0; i < count; ++i)
+        add_node(w, s->links[first + i]);
+}
+
+void render_car(Renderer *r, const SceneCapture *c, const Scene *scene, const uint32_t colors[256],
+                const Transform *eye)
+{
+    if (scene->car < 0 || !scene->segment_count)
+        return;
+    set_palette(r, colors);
+    r->vertex_count = r->batch_count = 0;
+    CarWalk w = { .renderer = r, .capture = c, .scene = scene, .eye = eye, .matrix = -1 };
+    Transform seat = transform_inverse(eye);
+    memcpy(w.seat, seat.position, sizeof w.seat);
+    add_node(&w, scene->car);
     flush(r);
 }
 

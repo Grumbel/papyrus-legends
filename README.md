@@ -34,8 +34,9 @@ or WiVRn first. From the driver's seat you can look around in all
 directions; everything else, such as menus and replays, is on a screen in
 front of you. F11 or the gamepad's guide button recenters the view.
 
-The game has no model of the car's interior, so the dashboard is a flat
-picture and there is no car behind you.
+Your car is around you, drawn from the model that the game's replays use.
+That model has no interior, so the dashboard is a flat picture in front of
+a black cockpit.
 
 See [Controls](docs/CONTROLS.md) and the
 [reverse-engineering notes](docs/REVERSE_ENGINEERING.md).

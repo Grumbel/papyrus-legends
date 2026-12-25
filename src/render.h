@@ -36,6 +36,10 @@ void render_pose(Renderer *r, const Scene *previous, const Scene *current, uint6
 void render_segment(Renderer *r, const SceneCapture *c, const Scene *scene,
                     const SceneSegment *segment, const uint32_t colors[256], const Transform *eye);
 
+/* Draws the player's car around the eye. */
+void render_car(Renderer *r, const SceneCapture *c, const Scene *scene, const uint32_t colors[256],
+                const Transform *eye);
+
 /* Draws a texture on an upright rectangle in front of the camera. Positions
    are forward, left and up in the game's units. */
 void render_picture(Renderer *r, unsigned texture, bool bottom_up, double distance, double left,
