@@ -83,6 +83,7 @@ void render_close(Renderer *r)
 {
     SDL_free(r->cameras);
     SDL_free(r->bases);
+    SDL_free(r->matches);
     SDL_free(r->vertices);
     SDL_free(r->batches);
 }
@@ -189,8 +190,9 @@ static Transform blend(const Transform *a, const Transform *b, bool camera, doub
     return r;
 }
 
-/* The matrix of the same object in the previous scene, or -1. */
-static int find_match(const Scene *previous, const SceneMatrix *m, const Transform *pose)
+/* The matrix of the same object in the previous scene, or -1. The wheels of
+   all cars have the same keys and places, so they need the match of their car. */
+static int find_match(const Scene *previous, const SceneMatrix *m, const Transform *pose, int parent)
 {
     bool camera = m->key & 1;
     double here[3], best = INFINITY;
@@ -198,7 +200,7 @@ static int find_match(const Scene *previous, const SceneMatrix *m, const Transfo
     location(pose, camera, here);
     for (int j = 0; j < previous->matrix_count; ++j) {
         const SceneMatrix *p = &previous->matrices[j];
-        if (p->key != m->key || (p->parent < 0) != (m->parent < 0))
+        if (p->key != m->key || p->parent != parent)
             continue;
         double there[3];
         Transform candidate = relative(previous, j);
@@ -213,19 +215,21 @@ static int find_match(const Scene *previous, const SceneMatrix *m, const Transfo
 }
 
 /* The backdrop's camera never moves, so only the other cameras of the same
-   view tell that there was a cut. */
+   view tell that there was a cut. The driver's front wheels also belong to
+   the view, but they turn too far between two frames to tell anything. */
 static bool view_was_cut(const Scene *previous, const Scene *current, const Transform *base)
 {
     for (int i = 0; i < current->matrix_count; ++i) {
         const SceneMatrix *m = &current->matrices[i];
-        if (m->parent >= 0 || memcmp(m->base.rotation, base->rotation, sizeof base->rotation))
+        if (m->parent >= 0 || !(m->key & 1) ||
+            memcmp(m->base.rotation, base->rotation, sizeof base->rotation))
             continue;
         Transform pose = relative(current, i);
-        int j = find_match(previous, m, &pose);
+        int j = find_match(previous, m, &pose, -1);
         if (j < 0)
             continue;
         Transform before = relative(previous, j);
-        if (is_cut(&before, &pose, m->key & 1) || is_zoom_cut(&previous->matrices[j].base, base))
+        if (is_cut(&before, &pose, true) || is_zoom_cut(&previous->matrices[j].base, base))
             return true;
     }
     return false;
@@ -236,6 +240,7 @@ void render_pose(Renderer *r, const Scene *previous, const Scene *current, uint6
     int count = current->matrix_count;
     r->cameras = reserve(r->cameras, count, &r->camera_space, sizeof *r->cameras);
     r->bases = reserve(r->bases, count, &r->base_space, sizeof *r->bases);
+    r->matches = reserve(r->matches, count, &r->match_space, sizeof *r->matches);
 
     double amount = 1;
     if (previous && previous->segment_count && current->time > previous->time &&
@@ -247,15 +252,16 @@ void render_pose(Renderer *r, const Scene *previous, const Scene *current, uint6
         Transform pose = relative(current, i);
         bool camera = m->key & 1;
         r->bases[i] = m->base;
-        int j = amount < 1 ? find_match(previous, m, &pose) : -1;
+        int parent = m->parent >= 0 ? r->matches[m->parent] : -1;
+        int j = amount < 1 && (m->parent < 0 || parent >= 0) ? find_match(previous, m, &pose, parent) : -1;
+        r->matches[i] = j;
         if (j >= 0) {
             Transform before = relative(previous, j);
             const Transform *base = &previous->matrices[j].base;
-            bool cut = m->parent < 0 ? view_was_cut(previous, current, &m->base)
-                                     : is_cut(&before, &pose, camera);
-            if (!cut)
+            bool view_cut = m->parent < 0 && view_was_cut(previous, current, &m->base);
+            if (!view_cut && ((camera && m->parent < 0) || !is_cut(&before, &pose, camera)))
                 pose = blend(&before, &pose, camera, amount);
-            for (int k = 0; k < 9 && !cut && m->parent < 0; ++k)
+            for (int k = 0; k < 9 && !view_cut && m->parent < 0; ++k)
                 r->bases[i].rotation[k] = base->rotation[k] +
                                           (m->base.rotation[k] - base->rotation[k]) * amount;
         }

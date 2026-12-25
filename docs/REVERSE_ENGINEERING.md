@@ -110,7 +110,9 @@ original's view in the same way.
 Pixels that the 3D view would have covered hold palette index 3, which the
 game's pictures do not use. The host puts the 3D view there, below the 2D
 picture. To interpolate, it matches the transforms of two frames by their
-records and shows the motion from the previous to the current one.
+records and shows the motion from the previous to the current one. Each car
+has a record of its own, but all cars share those of the wheels, so a wheel
+only matches within the same car.
 
 Cameras beside the track zoom by changing the first number of the base matrix,
 down to 0.0138, so that interpolates as well. The camera's x axis is scaled by

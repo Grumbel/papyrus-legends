@@ -22,7 +22,8 @@ typedef struct {
        camera without the zoom of the view. */
     Transform *cameras;
     Transform *bases; /* The zoom of the view at that time, if there is no parent. */
-    int camera_space, base_space;
+    int *matches; /* The same matrices in the previous scene, or -1. */
+    int camera_space, base_space, match_space;
     struct RenderVertex *vertices;
     int vertex_count, vertex_space;
     struct RenderBatch *batches;
