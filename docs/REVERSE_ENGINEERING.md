@@ -112,6 +112,11 @@ game's pictures do not use. The host puts the 3D view there, below the 2D
 picture. To interpolate, it matches the transforms of two frames by their
 records and shows the motion from the previous to the current one.
 
+Cameras beside the track zoom by changing the first number of the base matrix,
+down to 0.0138, so that interpolates as well. The camera's x axis is scaled by
+it and has only about 900 steps then, while y and z stay exact. The
+interpolated direction of the view therefore comes from y and z.
+
 A texture repeats along u, as the mask of its level says, and ends along v.
 Only polygons with u outside of the picture get a repeating copy, so that the
 others keep clean edges.
