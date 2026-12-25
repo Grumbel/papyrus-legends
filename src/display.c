@@ -5,6 +5,7 @@
 #include <epoxy/gl.h>
 
 #include "game.h"
+#include "stockcar.h"
 
 enum {
     SCREEN_WIDTH = 1600,
@@ -23,7 +24,7 @@ static const double screen_width = 2.8;
 static const double menu_distance = 1.3;
 static const double menu_width = 1.4;
 /* How much of the eye's distance a curved mirror keeps. */
-static const double mirror_curve = 0.36;
+static const double mirror_curve = 0.36, stock_mirror_curve = 0.5;
 
 static bool open_screen(Display *d)
 {
@@ -84,9 +85,10 @@ bool display_open(Display *d, const char *title, VrMode vr, const Settings *sett
        multisampled window. */
     d->has_renderer = video_open(&d->video, title, settings->wide && vr == VR_OFF,
                                  vr == VR_OFF ? SAMPLES : 0) && render_open(&d->renderer);
+    d->has_cockpit = d->has_renderer && open_cockpit(d);
     if (vr == VR_OFF)
         return true;
-    if (!d->has_renderer || !open_screen(d) || !open_cockpit(d)) {
+    if (!d->has_renderer || !open_screen(d) || !d->has_cockpit) {
         SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "VR needs OpenGL 3.3");
         return false;
     }
@@ -108,21 +110,27 @@ void display_close(Display *d)
     video_close(&d->video);
 }
 
-/* Draws a view that is as wide as the screen over the whole width of the
-   framebuffer and the height of the picture, with more of the world at the
-   sides. The 2D picture covers what is too much in the middle. */
+/* Lets a view that is as wide as the screen continue over a wider part of
+   the framebuffer and the height of the picture. Left is where the picture
+   starts in that part. */
+static void widen(Display *d, const SceneSegment *segment, const Picture *screen, int left, int width,
+                  int full_width)
+{
+    float middle = ((float)segment->y + (float)segment->height / 2) / (float)screen->height;
+    const float area[4] = {
+        (float)width / (float)full_width, (float)segment->height / (float)screen->height,
+        (2 * (float)left + (float)width) / (float)full_width - 1, 1 - 2 * middle,
+    };
+    render_area(&d->renderer, area);
+}
+
+/* Shows more of the world at the sides. The 2D picture covers what is too
+   much in the middle. */
 static void draw_wide(Display *d, const SceneCapture *c, const SceneSegment *segment, int left, int top,
                       int width, int height, int full_width)
 {
-    const Picture *screen = &c->current->screen;
-    float across = (float)width / (float)full_width;
-    float down = (float)segment->height / (float)screen->height;
-    float middle = ((float)segment->y + (float)segment->height / 2) / (float)screen->height;
-    const float area[4] = {
-        across, down, (2 * (float)left + (float)width) / (float)full_width - 1, 1 - 2 * middle,
-    };
     glViewport(0, top, full_width, height);
-    render_area(&d->renderer, area);
+    widen(d, segment, &c->current->screen, left, width, full_width);
     render_segment(&d->renderer, c, c->current, segment, d->video.colors, NULL);
     render_area(&d->renderer, NULL);
 }
@@ -182,17 +190,26 @@ static Transform eye_transform(const VrEye *e)
     return t;
 }
 
+/* The zoom of a view, or NULL if it is empty. */
+static const Transform *segment_base(const Scene *scene, const SceneSegment *segment)
+{
+    if (!segment->count || !segment->width || !segment->height)
+        return NULL;
+    int root = scene->items[segment->first].matrix;
+    while (scene->matrices[root].parent >= 0)
+        root = scene->matrices[root].parent;
+    return &scene->matrices[root].base;
+}
+
 /* The dashboard and text in the direction where the game's view has them. */
 static void draw_picture(Display *d, const Scene *scene, const Picture *screen, double metres,
                          const Transform *eye)
 {
     const SceneSegment *segment = &scene->segments[0];
-    if (!segment->count || !segment->width || !segment->height)
+    const Transform *base = segment_base(scene, segment);
+    if (!base)
         return;
-    int root = scene->items[segment->first].matrix;
-    while (scene->matrices[root].parent >= 0)
-        root = scene->matrices[root].parent;
-    const double *zoom = scene->matrices[root].base.rotation;
+    const double *zoom = base->rotation;
     double distance = metres * units_per_metre;
     double x0 = -2.0 * segment->x / segment->width - 1;
     double x1 = x0 + 2.0 * screen->width / segment->width;
@@ -206,6 +223,25 @@ static void draw_picture(Display *d, const Scene *scene, const Picture *screen, 
                    (y1 * zoom[0] - zoom[6]) * distance / zoom[8], eye);
 }
 
+/* Text over the windscreen of a stock car is brighter than the picture of
+   the car there, and has a dark shadow. */
+static void copy_bright(const Picture *screen, const uint32_t colors[256], Picture *out)
+{
+    int width = screen->width, height = screen->height;
+    for (int y = 2; y < height - 2; ++y) {
+        for (int x = 2; x < width - 2; ++x) {
+            int at = y * width + x;
+            uint32_t color = colors[screen->pixels[at]];
+            uint32_t level = SDL_max(SDL_max(color & 0xff, color >> 8 & 0xff), color >> 16 & 0xff);
+            if (screen->pixels[at] == game->key_color || level < 150 ||
+                !stockcar_text_place((double)x * VGA_WIDTH / width, (double)y * VGA_HEIGHT / height))
+                continue;
+            for (int v = -2; v <= 2; ++v)
+                memcpy(out->pixels + at + v * width - 2, screen->pixels + at + v * width - 2, 5);
+        }
+    }
+}
+
 /* The part above the dashboard: text, messages and sparks. */
 static void draw_text(Display *d, const Scene *scene, const Transform *eye)
 {
@@ -215,7 +251,9 @@ static void draw_text(Display *d, const Scene *scene, const Transform *eye)
     picture.width = width;
     picture.height = screen->height;
     memset(picture.pixels, game->key_color, (size_t)(width * screen->height));
-    for (int i = 0; i < last; ++i) {
+    if (game->stock_car)
+        copy_bright(screen, d->video.colors, &picture);
+    for (int i = 0; i < last && !game->stock_car; ++i) {
         /* The edge of the windscreen is a line of one pixel. */
         bool line = i >= last - 12 * width && (screen->pixels[i - width] == game->key_color ||
                                                screen->pixels[i + width] == game->key_color);
@@ -304,7 +342,8 @@ static void draw_mirror(Display *d, const SceneCapture *c, int side, const Trans
     const Scene *scene = c->current;
     Mirror mirror = cockpit_mirror(side);
     Transform view;
-    double near = mirror_transform(&mirror, eye, d->settings->vr_mirrors ? 1 : mirror_curve, &view);
+    double curve = d->vr && d->settings->vr_mirrors ? 1 : game->stock_car ? stock_mirror_curve : mirror_curve;
+    double near = mirror_transform(&mirror, eye, curve, &view);
     if (near <= 0)
         return;
     glBindFramebuffer(GL_FRAMEBUFFER, d->mirror_buffers[side]);
@@ -324,7 +363,7 @@ static void draw_cockpit(Display *d, const Transform *eye)
     Renderer *r = &d->renderer;
     render_cockpit(r, k->solid, k->solid_count, false, 0, units_per_metre, d->light, eye);
     render_cockpit(r, k->panel, k->panel_count, false, d->panel_texture, units_per_metre, 1, eye);
-    for (int side = 0; side < 2; ++side) {
+    for (int side = 0; side < cockpit_mirror_count(); ++side) {
         Mirror mirror = cockpit_mirror(side);
         CockpitVertex corners[MIRROR_CORNERS];
         Transform view;
@@ -335,11 +374,59 @@ static void draw_cockpit(Display *d, const Transform *eye)
     }
 }
 
+/* Whether there is a 3D cockpit for what the game shows. */
+static bool can_sit(const Display *d, const Scene *scene)
+{
+    return d->has_cockpit && scene->driver && scene->segment_count && (scene->car >= 0 || game->stock_car);
+}
+
+/* The world, the car around the eye and the text, without the mirrors. */
+static void draw_seat(Display *d, const SceneCapture *c, const Transform *eye, bool cockpit)
+{
+    const Scene *scene = c->current;
+    for (int k = 0; k < scene->segment_count; ++k)
+        render_segment(&d->renderer, c, scene, &scene->segments[k], d->video.colors, eye);
+    render_car(&d->renderer, c, scene, d->video.colors, eye, 0.02 * units_per_metre, cockpit);
+    if (cockpit) {
+        draw_cockpit(d, eye);
+        draw_text(d, scene, eye);
+    } else {
+        draw_picture(d, scene, &scene->screen, cockpit_distance, eye);
+    }
+}
+
+/* The 3D cockpit in the window, seen like the game's own view. Returns
+   false if there is none. */
+static bool draw_window_seat(Display *d, const SceneCapture *c)
+{
+    const Scene *scene = c->current;
+    if (!d->settings->cockpit || !can_sit(d, scene))
+        return false;
+    const SceneSegment *segment = &scene->segments[0];
+    const Transform *base = segment_base(scene, segment);
+    if (!base || segment->width != scene->screen.width)
+        return false;
+    int left, top, width, height;
+    prepare_cockpit(d, scene);
+    glDisable(GL_DEPTH_TEST);
+    for (int side = 0; side < cockpit_mirror_count(); ++side)
+        draw_mirror(d, c, side, base);
+    video_begin(&d->video);
+    video_viewport(&d->video, &left, &top, &width, &height);
+    bool wide = d->settings->wide;
+    glViewport(wide ? 0 : left, top, wide ? 2 * left + width : width, height);
+    widen(d, segment, &scene->screen, wide ? left : 0, width, wide ? 2 * left + width : width);
+    draw_seat(d, c, base, true);
+    render_area(&d->renderer, NULL);
+    glViewport(left, top, width, height);
+    return true;
+}
+
 static void draw_eyes(Display *d, const SceneCapture *c, const VrEye eyes[2], bool menu)
 {
     const Scene *scene = c->current;
     bool seated = scene->driver && scene->segment_count;
-    bool cockpit = seated && scene->car >= 0 && d->settings->vr_cockpit;
+    bool cockpit = d->settings->vr_cockpit && can_sit(d, scene);
     if (cockpit)
         prepare_cockpit(d, scene);
     if (!seated) {
@@ -357,22 +444,14 @@ static void draw_eyes(Display *d, const SceneCapture *c, const VrEye eyes[2], bo
     for (int i = 0; i < 2; ++i) {
         Transform eye = eye_transform(&eyes[i]);
         glDisable(GL_DEPTH_TEST);
-        for (int side = 0; side < 2 && cockpit; ++side)
+        for (int side = 0; side < cockpit_mirror_count() && cockpit; ++side)
             draw_mirror(d, c, side, &eye);
         vr_bind_eye(d->vr, i);
         glEnable(GL_MULTISAMPLE);
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         if (seated) {
-            for (int k = 0; k < scene->segment_count; ++k)
-                render_segment(&d->renderer, c, scene, &scene->segments[k], d->video.colors, &eye);
-            render_car(&d->renderer, c, scene, d->video.colors, &eye, 0.02 * units_per_metre, cockpit);
-            if (cockpit) {
-                draw_cockpit(d, &eye);
-                draw_text(d, scene, &eye);
-            } else {
-                draw_picture(d, scene, &scene->screen, cockpit_distance, &eye);
-            }
+            draw_seat(d, c, &eye, cockpit);
         } else {
             double half = screen_width / 2 * units_per_metre, distance = screen_distance * units_per_metre;
             render_picture(&d->renderer, d->screen_texture, true, distance, half, half * 0.75, -half,
@@ -416,10 +495,12 @@ bool display_draw(Display *d, SceneCapture *c, Menu *menu)
     if (!scene)
         return false;
     if (state == VR_IDLE && d->video.program) {
-        int left, top, width, height;
-        video_begin(&d->video);
-        video_viewport(&d->video, &left, &top, &width, &height);
-        draw_flat(d, c, left, top, width, height, d->settings->wide ? 2 * left + width : 0);
+        if (!draw_window_seat(d, c)) {
+            int left, top, width, height;
+            video_begin(&d->video);
+            video_viewport(&d->video, &left, &top, &width, &height);
+            draw_flat(d, c, left, top, width, height, d->settings->wide ? 2 * left + width : 0);
+        }
         if (menu)
             video_draw_overlay(&d->video);
     }

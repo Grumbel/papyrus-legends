@@ -10,11 +10,12 @@ typedef struct {
     int opengl;        /* Draw the 3D views with OpenGL. */
     int smooth;        /* Motion between the game's frames. */
     int wide;          /* 3D views fill windows that are wider than 4:3. */
+    int cockpit;       /* 3D instead of the flat picture, in the window. */
     int fullscreen;
     int volume;        /* Percent. */
     int swap_triggers;
     int steering;      /* Of the stick, percent. */
-    int vr_cockpit;    /* 3D instead of the flat picture. */
+    int vr_cockpit;    /* The same in the headset. */
     int vr_mirrors;    /* 0: curved glass, 1: flat glass. */
     int vr_text;       /* Distance of text in centimetres. */
 } Settings;

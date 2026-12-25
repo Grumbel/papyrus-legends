@@ -1460,7 +1460,6 @@ int main(int argc, char **argv)
     h->requested = SDL_CreateCondition();
     if (!h->lock || !h->shot_saved || !h->requested || !scene_open(&h->capture, &h->machine))
         return 1;
-    h->capture.want_car = vr != VR_OFF;
     if (!display_open(d, title, vr, &w->settings))
         return 1;
     if (h->needs_pad) {

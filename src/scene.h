@@ -98,7 +98,6 @@ typedef struct {
     Machine *machine;
     bool active; /* The game is patched. */
     bool wanted;
-    bool want_car; /* Capture the player's car in the driver's view. */
 
     /* The emulator writes one scene while the renderer shows two others. */
     SDL_Mutex *lock;

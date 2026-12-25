@@ -418,7 +418,7 @@ void scene_driver(SceneCapture *c)
     uint32_t esp;
     uc_reg_read(m->uc, UC_X86_REG_ESP, &esp);
     c->writing->driver = true;
-    if (c->want_car && game_has(GAME_WHEELS) && c->writing->car < 0)
+    if (game_has(GAME_WHEELS) && c->writing->car < 0)
         car_capture(c, load32(m, esp + 4), load32(m, esp));
 }
 

@@ -205,6 +205,7 @@ static const Game games[] = {
         .speed_offset = 0xe0,
         .behind_skip = 0x18f,
         .info_boxes = 9,
+        .stock_car = true,
     },
     { /* NASCAR2.EXE 1.00(5), 1364843 bytes. */
         .title = "NASCAR Racing 2",
@@ -249,6 +250,8 @@ static const Game games[] = {
         .speed_offset = 0xe0,
         .behind_skip = 0x93,
         .info_boxes = 9,
+        .stock_car = true,
+        .panel = 1,
     },
 };
 

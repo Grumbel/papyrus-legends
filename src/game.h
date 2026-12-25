@@ -122,7 +122,8 @@ typedef struct {
     int info_boxes; /* On F1 and the next keys. The cursor keys change settings in them. */
     /* Rows of the driver's view, of 200, that the car's picture leaves free. */
     int text_height;
-    int panel; /* Which of the dashboards in cockpit.c. */
+    int panel; /* Which of the dashboards in cockpit.c or stockcar.c. */
+    bool stock_car; /* A car with a roof, whose model is not read. */
 } Game;
 
 /* The game that runs, or NULL if it is another release. */

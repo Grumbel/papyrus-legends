@@ -39,8 +39,12 @@ The menu (F12) or `--software` switches to the original's own drawing.
 Menus, the dashboard and sparks keep the pixels of the original.
 
 In a window that is wider than 4:3, the 3D views fill it and show more of
-the world at the sides. Menus and the picture of the cockpit stay in a 4:3
-area in the middle. "Widescreen" in the menu turns this off.
+the world at the sides. Menus stay in a 4:3 area in the middle. "Widescreen" in the menu
+turns this off.
+
+From the driver's seat you see a 3D cockpit with working mirrors, whose
+dashboard is the live picture of the original's. "Cockpit" in the menu
+switches to the original's flat picture, which is always 4:3.
 
 The game directory is never changed. Settings (`CONTROLS.CFG`,
 `CALIB.VAL` and `GAMEOPTS.CFG`) are saved in
@@ -72,8 +76,11 @@ shows the live picture of the original's, the levers follow its settings
 and gear changes, and the mirrors reflect what is behind you, with the
 cars there. Text and messages float above the cockpit. The menu can switch
 to flat mirror glass, which shows a narrower view in its real size, or to
-the original's flat picture of the cockpit. The NASCAR games always show
-their flat picture of the cockpit, with the world around it.
+the original's flat picture of the cockpit.
+
+In the NASCAR games you sit in a stock car with a roof, a roll cage and one
+wide mirror. It is modelled after their picture of the cockpit. Their
+information boxes are on the dashboard, as in the original.
 
 See [Controls](docs/CONTROLS.md) and the
 [reverse-engineering notes](docs/REVERSE_ENGINEERING.md).

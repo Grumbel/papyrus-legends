@@ -22,7 +22,8 @@ typedef struct {
     /* The picture for the virtual screen in the headset. */
     unsigned screen_texture, screen_buffer, sample_buffer, sample_storage;
 
-    /* The 3D cockpit in the headset. */
+    /* The 3D cockpit. */
+    bool has_cockpit;
     Cockpit cockpit;
     double light; /* Dark while the game fades. */
     unsigned panel_texture, mirror_textures[2], mirror_buffers[2];

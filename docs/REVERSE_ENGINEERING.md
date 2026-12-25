@@ -120,7 +120,7 @@ the car's model they are at 32284, +-17497, -2253, so the eyes are at 15084,
 0, 6247. 83B28h points to the player's model. 5C5A8h draws any car: it writes
 position, steering and rotation into the model and picks wheels for the speed.
 
-For VR, the host reads the model's display list itself at the time of the
+For the 3D cockpit, the host reads the model's display list itself at the time of the
 wheels, and keeps the BSP tree with its planes. The renderer walks the tree
 for each eye, so the order is right wherever the head is. The helmet, the
 only sprites of the model, is left out.
@@ -235,6 +235,25 @@ records and the control routine (`6F894h`, before the driving aids 6FE9Ah).
   samples, bytes for IRQ and DMA, then device and port of the music. The
   host always answers with its own Sound Blaster 16 and OPL. With a driver
   for another card the game waits for its status bits forever.
+
+### The cockpit
+
+`stockcar.c` has the inside of the car for both NASCAR games. A place in the
+picture is a direction from the eyes, by the zoom of the driver's view:
+
+| | NASCAR Racing | NASCAR Racing 2 |
+| --- | --- | --- |
+| Rows of the 3D view | 32 to 127 of 200 | 98 to 286 of 480 |
+| Tangent at the left and right edge | 0.810 | 0.839 |
+| Tangents of half the height, and of the center | 0.291, 0.085 | 0.248, 0.074 |
+
+With the instruments 0.62 m and 0.68 m away, the level top of the dashboard
+ends at a windscreen with a slope of 39 degrees, on which the three braces
+are upright and 0.19 m apart.
+
+The picture around the windscreen never changes and is dark to the right of
+the padded pillar, so what is bright there is text. The information boxes
+(F1 to F9) cover the right part of the dashboard, from its far edge down.
 
 ## NASCAR Racing 2
 
