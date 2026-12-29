@@ -81,6 +81,11 @@ uc_err uc_hook_add(uc_engine *uc, uc_hook *hook, int type, void *callback, void 
 uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until, uint64_t timeout, size_t count);
 uc_err uc_emu_stop(uc_engine *uc);
 
+#ifdef PAPYRUS_JIT
+/* After the host has changed code. */
+uc_err uc_ctl_remove_cache(uc_engine *uc, uint64_t begin, uint64_t end);
+uc_err uc_ctl_flush_tb(uc_engine *uc);
+#else
 /* Nothing is translated, so there is no cache. */
 static inline uc_err uc_ctl_remove_cache(uc_engine *uc, uint64_t begin, uint64_t end)
 {
@@ -95,6 +100,7 @@ static inline uc_err uc_ctl_flush_tb(uc_engine *uc)
     (void)uc;
     return UC_ERR_OK;
 }
+#endif
 
 #endif
 

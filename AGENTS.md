@@ -11,7 +11,8 @@ docs/REVERSE_ENGINEERING.md the original executables.
   `../NASCAR_Racing_2_[Papyrus][1996]`. Test changes with all of them, and
   the second also with `-h`.
 - After changes to `src/`, also build `.#site`, which has the Windows, R36S
-  and browser builds. Test `src/interpreter.c` with `tests/cpu.sh`.
+  and browser builds. Test `src/interpreter.c` with `tests/cpu.sh`, and
+  `src/jit.c` with `tests/jit.sh`, which needs a compiler for 64-bit ARM.
 - Files of the user, memory and the clock differ between platforms: use
   `platform.h`, and only functions of OpenGL ES 3.0 without a `PAPYRUS_GLES`
   check. Add new OpenGL functions to the list in `gl.h`.
@@ -30,6 +31,10 @@ docs/REVERSE_ENGINEERING.md the original executables.
 - `cpu.h`: the functions of `interpreter.c`, the x86 interpreter. They are
   those of Unicorn, which `-DPAPYRUS_INTERPRETER=OFF` uses instead for
   comparison. Never ship that: it is GPL-2.0-only in parts.
+- `interpreter.h`: the state of the CPU, for `interpreter.c` and `jit.c`.
+- `jit.c`: translates the games to 64-bit ARM (`PAPYRUS_JIT`), which only
+  Linux on ARM uses. The interpreter runs what it does not know. After the
+  host changes code of the game, call `uc_ctl_remove_cache`.
 - `platform.c`: what Windows and WebAssembly lack.
 - `gl.c`: loads OpenGL 3.3 or OpenGL ES 3.0.
 - `picker.c`: finds and offers games when started without one.

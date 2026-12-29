@@ -1,8 +1,10 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
-/* Runs random instructions and prints the state after each one. cpu.sh
-   compiles this for Unicorn and for the interpreter and compares the two. */
+/* cpu_test [ROUNDS] [SEED] [LENGTH]: runs random instructions, or sequences
+   of LENGTH, and prints the state after each. cpu.sh compiles this for
+   Unicorn and for the interpreter and compares the two, and jit.sh does it
+   for the interpreter and the translator. */
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -10,6 +12,7 @@
 #include <string.h>
 
 #include "cpu.h"
+#include "platform.h"
 
 enum {
     SIZE = 0x200000,
@@ -65,7 +68,7 @@ static const Form forms[] = {
     { "D1m5", A }, { "D1m7", A }, { "66D1m0", 0 }, { "66D1m1", 0 }, { "66D1m2", 0 }, { "66D1m3", 0 },
     { "66D1m4", A }, { "66D1m5", A }, { "66D1m7", A }, { "D3m0", O }, { "D3m1", O }, { "D3m2", O },
     { "D3m3", O }, { "D3m4", O | A }, { "D3m5", O | A }, { "D3m7", O | A }, { "66C1m203", O },
-    { "66C1m30B", O }, { "66C1m405", O | A }, { "66C1m705", O | A }, { "D2m203", O }, { "C0m206", O },
+    { "66C1m30B", O }, { "66C1m405", O | A }, { "66C1m705", O | A }, { "D2m2", O }, { "C0m206", O },
     { "C0m303", O }, { "C6m0b", 0 }, { "C7m0bbbb", 0 }, { "66C7m0bb", 0 }, { "C80400" "00", 0 }, { "D6", 0 },
     { "F6m0b", A }, { "F6m2", 0 }, { "F6m3", 0 }, { "F6m4", S | Z | A | P }, { "F6m5", S | Z | A | P },
     { "F7m0bbbb", A }, { "F7m2", 0 }, { "F7m3", 0 }, { "F7m4", S | Z | A | P }, { "F7m5", S | Z | A | P },
@@ -111,7 +114,7 @@ static uint32_t next(void)
 }
 
 static uint8_t *memory;
-static uint8_t code[32];
+static uint8_t code[512];
 static int length;
 
 static int digit(char c)
@@ -165,7 +168,6 @@ static void add_modrm(int fixed, bool memory_only)
 
 static void assemble(const char *form)
 {
-    length = 0;
     while (*form) {
         if (*form == 'm' || *form == 'n') {
             bool memory_only = *form++ == 'n';
@@ -188,6 +190,37 @@ static void assemble(const char *form)
             form += 2;
         }
     }
+}
+
+/* Adds more instructions. Returns the flags that are undefined after them. */
+static unsigned add_sequence(int count)
+{
+    unsigned undefined = 0;
+    while (count > 0) {
+        const Form *form = &forms[next() % (sizeof forms / sizeof *forms)];
+        size_t size = strlen(form->bytes);
+        /* Those that jump to addresses on the stack, and the FPU. */
+        if (!strcmp(form->bytes + size - 2, "C3") || !strcmp(form->bytes + size - 2, "CB") ||
+            (form->bytes[0] == 'D' && form->bytes[1] > '7'))
+            continue;
+        /* The translator loses AF at jumps, so nothing may use it then. */
+        static const char *const users[] = { "27", "2F", "37", "3F", "9C", "9F" };
+        bool uses = false;
+        for (int i = 0; i < 6; ++i)
+            uses = uses || !strcmp(form->bytes, users[i]);
+        if (uses && undefined & A)
+            continue;
+        assemble(form->bytes);
+        undefined |= form->undefined;
+        /* Jumps skip 4 bytes: inc eax, cmc, inc ebx, nop. */
+        if (strchr("7E0", form->bytes[0]) && (strstr(form->bytes, "04") == form->bytes + 2 ||
+                                              strstr(form->bytes, "04000000"))) {
+            assemble("40F54390");
+            undefined |= A;
+        }
+        --count;
+    }
+    return undefined;
 }
 
 static int vector;
@@ -224,12 +257,12 @@ int main(int argc, char **argv)
 {
     int rounds = argc > 1 ? atoi(argv[1]) : 100;
     seed = argc > 2 ? (uint32_t)atoi(argv[2]) : 1;
-    memory = aligned_alloc(4096, SIZE);
+    int sequence = argc > 3 ? atoi(argv[3]) : 1;
+    memory = platform_allocate(SIZE);
     uc_engine *uc;
     uc_hook hook;
     if (!memory || uc_open(UC_ARCH_X86, UC_MODE_32, &uc) || uc_mem_map_ptr(uc, 0, SIZE, UC_PROT_ALL, memory))
         return 1;
-    memset(memory, 0, SIZE);
     uc_hook_add(uc, &hook, UC_HOOK_INTR, (void *)on_interrupt, NULL, 1, 0);
     uc_hook_add(uc, &hook, UC_HOOK_BLOCK, (void *)on_block, NULL, 1, 0);
     uc_hook_add(uc, &hook, UC_HOOK_MEM_INVALID, (void *)on_invalid, NULL, 1, 0);
@@ -242,6 +275,8 @@ int main(int argc, char **argv)
                                     UC_X86_REG_FS, UC_X86_REG_GS };
     for (int round = 0; round < rounds; ++round) {
         for (size_t f = 0; f < sizeof forms / sizeof *forms; ++f) {
+            if (sequence > 1) /* These write further away. */
+                memset(memory, 0, SIZE);
             for (int i = 0; i < 1024; i += 4) {
                 uint32_t value = next();
                 memcpy(memory + DATA - 256 + i, &value, 4);
@@ -255,15 +290,20 @@ int main(int argc, char **argv)
             double number = (double)(int32_t)next() / 4096;
             if (fpu)
                 memcpy(memory + DATA + 16, &number, 8);
-            assemble(forms[f].bytes);
+            length = 0;
+            unsigned undefined = forms[f].undefined;
+            if (sequence > 1)
+                undefined = add_sequence(sequence);
+            else
+                assemble(forms[f].bytes);
             /* The instruction before may have written anywhere. */
             memset(memory, 0, 0x10000);
             set_descriptor(8, 0, true);
             set_descriptor(16, 0, false);
             set_descriptor(24, 0x40, false);
-            memset(memory + CODE, 0xcc, 256);
+            memset(memory + CODE, 0xcc, 1024);
             memcpy(memory + CODE + 128, code, (size_t)length);
-            uc_ctl_remove_cache(uc, CODE, CODE + 256);
+            uc_ctl_remove_cache(uc, CODE, CODE + 1024);
 
             uint32_t values[8];
             for (int i = 0; i < 8; ++i) {
@@ -289,7 +329,7 @@ int main(int argc, char **argv)
             vector = -1;
             uc_err error = uc_emu_start(uc, CODE + 128, 0xffffffff, 0, 0);
 
-            printf("%s %d:", forms[f].bytes, round);
+            printf("%s %d:", sequence > 1 ? "sequence" : forms[f].bytes, round);
             for (int i = 0; i < length; ++i)
                 printf(" %02x", code[i]);
             printf(" (eax=%x ecx=%x edx=%x fl=%x) ->", values[0], values[1], values[2], given);
@@ -313,7 +353,7 @@ int main(int argc, char **argv)
             uint32_t sum = 0;
             for (int i = 0; i < 1024; ++i)
                 sum = (sum * 31 + memory[DATA - 256 + i]) * 31 + memory[STACK - 512 + i];
-            printf(" ip %x flags %x memory %x\n", eip, flags & mask & ~forms[f].undefined, sum);
+            printf(" ip %x flags %x memory %x\n", eip, flags & mask & ~undefined, sum);
         }
     }
     uc_close(uc);

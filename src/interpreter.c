@@ -9,8 +9,11 @@
 #ifdef PAPYRUS_INTERPRETER
 #define _GNU_SOURCE
 
-#include "cpu.h"
+#include "interpreter.h"
 #include "platform.h"
+#ifdef PAPYRUS_JIT
+#include "jit.h"
+#endif
 
 #include <math.h>
 #include <stdarg.h>
@@ -18,67 +21,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI };
-enum { ES, CS, SS, DS, FS, GS };
-enum { FLAG_C = 1, FLAG_P = 4, FLAG_A = 0x10, FLAG_Z = 0x40, FLAG_S = 0x80, FLAG_D = 0x400, FLAG_O = 0x800 };
-enum { MAX_CODE_HOOKS = 64, FILTER_SIZE = 4096 };
-
-typedef struct {
-    double value;
-    /* Programs copy 64-bit integers through the FPU, which needs all bits. */
-    int64_t integer;
-    bool exact;
-} Real;
-
-struct uc_struct {
-    uint32_t r[8];
-    uint32_t base[6];
-    /* Flags are kept as the last result, sign-extended, and carries. Bit 31
-       of the carries is CF and bit 30 is CF ^ OF. Bit 3 is AF. Bit 0 inverts
-       SF and bits 8 to 15 change the byte whose parity is PF. */
-    uint32_t result, carries;
-    uint32_t other_flags; /* The rest, in place. */
-    int blocks;           /* Until the next call of the block hook. */
-    uint8_t *memory;
-    uint32_t size;
-    uint32_t eip;
-    uint16_t selector[6];
-    bool small; /* A 16-bit code segment. */
-    bool stop;
-    uc_err error;
-    uint32_t gdt;
-
-    Real st[8];
-    unsigned top;
-    uint8_t empty; /* A bit for each physical register. */
-    uint16_t control, status;
-
-    void (*on_interrupt)(uc_engine *, uint32_t, void *);
-    uint32_t (*on_in)(uc_engine *, uint32_t, int, void *);
-    void (*on_out)(uc_engine *, uint32_t, int, uint32_t, void *);
-    uc_cb_hookcode_t on_block;
-    bool (*on_invalid)(uc_engine *, uc_mem_type, uint64_t, int, int64_t, void *);
-    void *interrupt_user, *in_user, *out_user, *block_user, *invalid_user;
-    struct {
-        uint32_t address;
-        uc_cb_hookcode_t callback;
-        void *user;
-    } hooks[MAX_CODE_HOOKS];
-    int hook_count;
-    uint8_t filter[FILTER_SIZE]; /* By the low bits of the address. */
-};
-
-typedef struct uc_struct Cpu;
-
-#define LIKELY(x) __builtin_expect(!!(x), 1)
-#define UNLIKELY(x) __builtin_expect(!!(x), 0)
-#define INLINE static inline __attribute__((always_inline))
-#define COLD static __attribute__((noinline, cold))
-
 /* Memory */
 
 /* The program goes on until the end of the block, and then stops. */
-COLD void invalid(Cpu *c, uc_mem_type type, uint32_t address, int size, uint32_t value)
+__attribute__((noinline, cold))
+void interpret_invalid(Cpu *c, uc_mem_type type, uint32_t address, int size, uint32_t value)
 {
     if (!c->error && c->on_invalid)
         c->on_invalid(c, type, address, size, value, c->invalid_user);
@@ -87,12 +34,22 @@ COLD void invalid(Cpu *c, uc_mem_type type, uint32_t address, int size, uint32_t
     c->blocks = 0;
 }
 
+#ifdef PAPYRUS_JIT
+#define WROTE(c, address, size) \
+    do { \
+        if (UNLIKELY((c)->code_map && (c)->code_map[(address) >> JIT_MAP_SHIFT])) \
+            jit_written(c, address, size); \
+    } while (0)
+#else
+#define WROTE(c, address, size) ((void)0)
+#endif
+
 #define ACCESS(bits, type) \
     INLINE type read##bits(Cpu *c, uint32_t address) \
     { \
         type value; \
         if (UNLIKELY(address > c->size - sizeof value)) { \
-            invalid(c, UC_MEM_READ_UNMAPPED, address, sizeof value, 0); \
+            interpret_invalid(c, UC_MEM_READ_UNMAPPED, address, sizeof value, 0); \
             return 0; \
         } \
         memcpy(&value, c->memory + address, sizeof value); \
@@ -101,9 +58,11 @@ COLD void invalid(Cpu *c, uc_mem_type type, uint32_t address, int size, uint32_t
     INLINE void write##bits(Cpu *c, uint32_t address, type value) \
     { \
         if (UNLIKELY(address > c->size - sizeof value)) \
-            invalid(c, UC_MEM_WRITE_UNMAPPED, address, sizeof value, (uint32_t)value); \
-        else \
+            interpret_invalid(c, UC_MEM_WRITE_UNMAPPED, address, sizeof value, (uint32_t)value); \
+        else { \
             memcpy(c->memory + address, &value, sizeof value); \
+            WROTE(c, address, sizeof value); \
+        } \
     }
 
 ACCESS(8, uint8_t)
@@ -363,6 +322,9 @@ INLINE void multiply_flags(Cpu *c, uint32_t low, bool overflow)
 static void load_segment(Cpu *c, unsigned index, uint16_t selector)
 {
     c->selector[index] = selector;
+#ifdef PAPYRUS_JIT
+    c->segments_changed = true;
+#endif
     if (index == CS)
         c->small = false;
     if (!(selector & ~3)) {
@@ -1051,6 +1013,32 @@ static void string(Cpu *c, unsigned opcode, uint32_t size, int repeat, int segme
     (size == 1 ? write8(c, at, (uint8_t)(value)) : size == 2 ? write16(c, at, (uint16_t)(value)) \
                                                              : write32(c, at, value))
 #define ADVANCE(index) (R(index) = (R(index) & ~mask) | ((R(index) + step) & mask))
+#ifdef PAPYRUS_JIT
+    /* Most copies and fills, one element at a time as well. The processors
+       with a translator are slow enough to do this. */
+    bool copies = kind == 0xa4, fits = count <= c->size / 4;
+    if (repeat && !small && step == size && fits && (copies || kind == 0xaa) &&
+        to + R(EDI) <= c->size - count * size && (!copies || from + R(ESI) <= c->size - count * size)) {
+        uint32_t source = from + R(ESI), target = to + R(EDI), rest = count;
+        if (size == 4)
+            for (; rest; --rest, source += 4, target += 4)
+                memcpy(c->memory + target, copies ? c->memory + source : (uint8_t *)&R(EAX), 4);
+        else if (size == 2)
+            for (; rest; --rest, source += 2, target += 2)
+                memcpy(c->memory + target, copies ? c->memory + source : (uint8_t *)&R(EAX), 2);
+        else
+            for (; rest; --rest, ++source, ++target)
+                c->memory[target] = copies ? c->memory[source] : (uint8_t)R(EAX);
+        for (uint32_t at = (to + R(EDI)) >> JIT_MAP_SHIFT; c->code_map && at <= (target - 1) >> JIT_MAP_SHIFT; ++at)
+            if (c->code_map[at])
+                jit_written(c, at << JIT_MAP_SHIFT, 1 << JIT_MAP_SHIFT);
+        R(EDI) += count * size;
+        if (copies)
+            R(ESI) += count * size;
+        R(ECX) = 0;
+        return;
+    }
+#endif
     bool done = false;
     while (!done && !c->error) {
         uint32_t source = from + (R(ESI) & mask), target = to + (R(EDI) & mask), value;
@@ -1113,7 +1101,8 @@ static void string(Cpu *c, unsigned opcode, uint32_t size, int repeat, int segme
 #undef ADVANCE
 }
 
-static void execute(Cpu *c)
+/* If single is set, this returns after one instruction. */
+INLINE void execute(Cpu *c, const bool single)
 {
     const uint8_t *code = c->memory + c->base[CS];
     const uint8_t *pc = code + c->eip;
@@ -1156,9 +1145,16 @@ static void execute(Cpu *c)
     } while (0)
 
     uint32_t vector;
-    goto block;
+    bool started = false;
+    if (!single)
+        goto block;
 
     for (;;) {
+        if (single && started) {
+            c->eip = EIP();
+            return;
+        }
+        started = true;
         begin = pc;
         if (UNLIKELY(c->filter[(uint32_t)(pc - c->memory) % FILTER_SIZE])) {
             run_code_hooks(c, (uint32_t)(pc - c->memory));
@@ -2017,10 +2013,12 @@ block:
         /* Every instruction that may jump comes here. */
         if (UNLIKELY((size_t)(pc - c->memory) >= c->size - 16)) {
             c->eip = (uint32_t)(begin - code);
-            invalid(c, UC_MEM_FETCH_UNMAPPED, (uint32_t)(pc - c->memory), 1, 0);
+            interpret_invalid(c, UC_MEM_FETCH_UNMAPPED, (uint32_t)(pc - c->memory), 1, 0);
             return;
         }
         c->eip = EIP(); /* Also for messages about what follows. */
+        if (single)
+            return;
         if (UNLIKELY(--c->blocks <= 0)) {
             c->blocks = CPU_BLOCKS_PER_HOOK;
             if (!c->stop && c->on_block)
@@ -2052,6 +2050,11 @@ interrupt:
     }
 }
 
+void interpret_one(Cpu *c)
+{
+    execute(c, true);
+}
+
 /* The interface */
 
 uc_err uc_open(uc_arch arch, uc_mode mode, uc_engine **uc)
@@ -2068,6 +2071,9 @@ uc_err uc_open(uc_arch arch, uc_mode mode, uc_engine **uc)
 
 uc_err uc_close(uc_engine *uc)
 {
+#ifdef PAPYRUS_JIT
+    jit_close(uc);
+#endif
     free(uc);
     return UC_ERR_OK;
 }
@@ -2088,6 +2094,9 @@ uc_err uc_mem_map_ptr(uc_engine *uc, uint64_t address, uint64_t size, uint32_t p
         return UC_ERR_ARG;
     uc->memory = memory;
     uc->size = (uint32_t)size;
+#ifdef PAPYRUS_JIT
+    jit_open(uc);
+#endif
     return UC_ERR_OK;
 }
 
@@ -2194,6 +2203,9 @@ uc_err uc_hook_add(uc_engine *uc, uc_hook *hook, int type, void *callback, void 
         *(void **)&uc->hooks[uc->hook_count].callback = callback;
         uc->hooks[uc->hook_count++].user = user;
         uc->filter[begin % FILTER_SIZE] = 1;
+#ifdef PAPYRUS_JIT
+        jit_changed(uc, 0, uc->size);
+#endif
         return UC_ERR_OK;
     }
     return UC_ERR_ARG;
@@ -2209,9 +2221,29 @@ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until, uint64_t time
     uc->error = UC_ERR_OK;
     /* Starting is not a block of its own. */
     uc->blocks = uc->blocks > 0 ? uc->blocks + 1 : CPU_BLOCKS_PER_HOOK + 1;
-    execute(uc);
+#ifdef PAPYRUS_JIT
+    if (uc->jit) {
+        jit_run(uc);
+        return uc->error;
+    }
+#endif
+    execute(uc, false);
     return uc->error;
 }
+
+#ifdef PAPYRUS_JIT
+uc_err uc_ctl_remove_cache(uc_engine *uc, uint64_t begin, uint64_t end)
+{
+    jit_changed(uc, begin, end);
+    return UC_ERR_OK;
+}
+
+uc_err uc_ctl_flush_tb(uc_engine *uc)
+{
+    jit_changed(uc, 0, uc->size);
+    return UC_ERR_OK;
+}
+#endif
 
 uc_err uc_emu_stop(uc_engine *uc)
 {

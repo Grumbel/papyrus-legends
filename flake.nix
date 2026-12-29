@@ -65,6 +65,12 @@
               license = pkgs.lib.licenses.gpl3Plus;
             };
           };
+          # For graphics chips without OpenGL 3.3, such as that of the R36S.
+          papyrus-legends-gles = papyrus-legends.overrideAttrs (old: {
+            pname = "papyrus-legends-gles";
+            buildInputs = old.buildInputs ++ [ pkgs.libglvnd ];
+            cmakeFlags = old.cmakeFlags ++ [ "-DPAPYRUS_GLES=ON" "-DPAPYRUS_OPENXR=OFF" ];
+          });
           dosbox = pkgs.writeShellApplication {
             name = "papyrus-legends-dosbox";
             runtimeInputs = [ pkgs.dosbox-x ];
@@ -85,7 +91,7 @@
           };
           packages = {
             default = papyrus-legends;
-            inherit papyrus-legends;
+            inherit papyrus-legends papyrus-legends-gles;
             papyrus-legends-dosbox = dosbox;
             papyrus-legends-win64 = win.win64;
             papyrus-legends-win64-zip = win.win64Zip;

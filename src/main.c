@@ -198,6 +198,25 @@ static void default_handler(Host *h, int vector)
     }
 }
 
+/* The sound driver divides by the pitch of a sound, which the later games
+   write a little after they start it. On a slow computer, an interrupt of
+   the sound card may come between. Then this is the pitch that they are
+   about to write. */
+static bool repair_pitch(Host *h, Registers *r)
+{
+    static const uint8_t code[] = { 0x8b, 0x5e, 0x44, 0x8b, 0xd0, 0xc1, 0xea, 0x10, 0xc1, 0xe0, 0x10, 0xf7, 0xf3 };
+    uint32_t eip;
+    uint16_t selector;
+    uc_reg_read(h->machine.uc, UC_X86_REG_EIP, &eip);
+    uc_reg_read(h->machine.uc, UC_X86_REG_CS, &selector);
+    uint32_t end = selector_base(&h->machine, selector) + eip + 2;
+    if (r->ebx || end < sizeof code || end > MEMORY_SIZE ||
+        memcmp(h->machine.memory + end - sizeof code, code, sizeof code))
+        return false;
+    r->ebx = 0x10000;
+    return true;
+}
+
 static void on_interrupt(uc_engine *uc, uint32_t vector, void *user)
 {
     Host *h = user;
@@ -207,6 +226,10 @@ static void on_interrupt(uc_engine *uc, uint32_t vector, void *user)
     if (m->trace && vector != STUB_INTERRUPT && vector != 0x33)
         fprintf(stderr, "int %02x eax=%08x ebx=%08x ecx=%08x edx=%08x\n", vector, r.eax, r.ebx, r.ecx, r.edx);
 
+    if (!vector && repair_pitch(h, &r)) {
+        machine_set_registers(m, &r);
+        return;
+    }
     switch (vector) {
     case STUB_INTERRUPT: {
         uint32_t eip;

@@ -256,6 +256,18 @@ than one tick ends the game with a divide error. That is why the interpreter
 does not turn string instructions into `memcpy`, and why `pit_count` in
 `main.c` advances between two looks at a clock that stands still.
 
+On 64-bit ARM, `src/jit.c` translates blocks of the games instead.
+`PAPYRUS_NO_JIT=1` turns it off. AF is lost at jumps, and a store looks up
+whether its 64 bytes have translated code. Pieces that the games change
+all the time, such as the operands of the sound driver, stay interpreted.
+Addresses are not checked: 4 GiB around the memory are reserved, and a
+signal handler reports accesses to the rest.
+
+The sound driver of the later games (A32SBDG.DLL, 183Dh) divides by the
+pitch of a sound at +44h. The game sets the bit for it in +30h with
+interrupts enabled, and the pitch some instructions later. If the sound card
+interrupts in between, `repair_pitch` in `main.c` supplies it.
+
 ## IndyCar Racing II
 
 `INDYCAR.EXE` 1.0.1 has 1142371 bytes and prints 1.0.0. Its code is at

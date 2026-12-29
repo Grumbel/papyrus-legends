@@ -628,6 +628,8 @@ void dos_interrupt(Dos *dos, Machine *m, Registers *r)
                     break;
                 done += (uint32_t)count;
             }
+            if (function == 0x3f)
+                uc_ctl_remove_cache(m->uc, ds_edx, (uint64_t)ds_edx + done);
             const char *name = strrchr(dos->paths[r->ebx & 0xffff], '/');
             name = name ? name + 1 : dos->paths[r->ebx & 0xffff];
             if (function == 0x3f && !strcasecmp(name, "sound.cfg") &&

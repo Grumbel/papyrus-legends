@@ -106,15 +106,36 @@ void platform_free(void *memory, size_t size)
 
 #include <sys/mman.h>
 
+#ifdef PAPYRUS_JIT
+/* Translated code does not check addresses, so nothing else may be within
+   their reach. */
+static size_t reserved(size_t size)
+{
+    (void)size;
+    return ((size_t)1 << 32) + 65536;
+}
+#else
+static size_t reserved(size_t size)
+{
+    return size;
+}
+#endif
+
 void *platform_allocate(size_t size)
 {
-    void *memory = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    return memory == MAP_FAILED ? NULL : memory;
+    void *memory = mmap(NULL, reserved(size), PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (memory == MAP_FAILED)
+        return NULL;
+    if (mprotect(memory, size, PROT_READ | PROT_WRITE)) {
+        munmap(memory, reserved(size));
+        return NULL;
+    }
+    return memory;
 }
 
 void platform_free(void *memory, size_t size)
 {
-    munmap(memory, size);
+    munmap(memory, reserved(size));
 }
 
 #endif
