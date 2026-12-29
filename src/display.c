@@ -436,11 +436,10 @@ static bool can_sit(const Display *d, const Scene *scene)
     return d->has_cockpit && scene->driver && scene->segment_count && (scene->car >= 0 || game->stock_car);
 }
 
-/* The world, the car around the eye and the text, without the mirrors. */
+/* The car around the eye and the text over the world, without the mirrors. */
 static void draw_seat(Display *d, const SceneCapture *c, const Transform *eye, bool cockpit)
 {
     const Scene *scene = c->current;
-    draw_world(d, c, eye);
     render_car(&d->renderer, c, scene, d->video.colors, eye, 0.02 * units_per_metre, cockpit);
     if (cockpit) {
         draw_cockpit(d, eye);
@@ -448,6 +447,17 @@ static void draw_seat(Display *d, const SceneCapture *c, const Transform *eye, b
     } else {
         draw_picture(d, scene, &scene->screen, cockpit_distance, eye);
     }
+}
+
+/* Shows a picture that display_end left to the GPU. */
+static void show_last(Display *d)
+{
+    if (d->drawing)
+        video_end(&d->video);
+    d->drawing = false;
+    if (d->fence)
+        glDeleteSync(d->fence);
+    d->fence = NULL;
 }
 
 /* The 3D cockpit in the window, seen like the game's own view. Returns
@@ -465,18 +475,23 @@ static bool draw_window_seat(Display *d, const SceneCapture *c)
     SDL_GetWindowSizeInPixels(d->video.window, &width, &height);
     d->small = width <= SMALL_WINDOW;
     prepare_cockpit(d, scene);
-    glDisable(GL_DEPTH_TEST);
     /* Slow computers with small screens take turns with the mirrors. */
     ++d->pictures;
     for (int side = 0; side < cockpit_mirror_count(); ++side)
         if (!d->small || cockpit_mirror_count() < 2 || d->pictures % 2 == (unsigned)side ||
             d->mirror_divide[side] != SMALL_MIRROR)
             draw_mirror(d, c, side, base);
-    video_begin(&d->video);
     video_viewport(&d->video, &left, &top, &width, &height);
     bool wide = d->settings->wide;
-    glViewport(wide ? 0 : left, top, wide ? 2 * left + width : width, height);
     widen(d, segment, &scene->screen, wide ? left : 0, width, wide ? 2 * left + width : width);
+    render_prepare(&d->renderer, c, scene, segment, d->video.colors, base);
+    show_last(d);
+    video_begin(&d->video);
+    glViewport(wide ? 0 : left, top, wide ? 2 * left + width : width, height);
+    render_prepared(&d->renderer);
+    for (int k = 1; k < scene->segment_count; ++k)
+        if (scene->segments[k].width == segment->width)
+            render_segment(&d->renderer, c, scene, &scene->segments[k], d->video.colors, base);
     draw_seat(d, c, base, true);
     render_area(&d->renderer, NULL);
     glViewport(left, top, width, height);
@@ -514,6 +529,7 @@ static void draw_eyes(Display *d, const SceneCapture *c, const VrEye eyes[2], bo
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         if (seated) {
+            draw_world(d, c, &eye);
             draw_seat(d, c, &eye, cockpit);
         } else {
             double half = screen_width / 2 * units_per_metre, distance = screen_distance * units_per_metre;
@@ -560,6 +576,7 @@ bool display_draw(Display *d, SceneCapture *c, Menu *menu)
     if (state == VR_IDLE && d->video.program) {
         if (!draw_window_seat(d, c)) {
             int left, top, width, height;
+            show_last(d);
             video_begin(&d->video);
             video_viewport(&d->video, &left, &top, &width, &height);
             draw_flat(d, c, left, top, width, height, d->settings->wide ? 2 * left + width : 0);
@@ -600,6 +617,18 @@ bool display_save(Display *d, const SceneCapture *c, const char *path)
 
 void display_end(Display *d)
 {
-    if (d->video.program)
-        video_end(&d->video);
+    if (!d->video.program)
+        return;
+    d->drawing = true;
+#ifndef __EMSCRIPTEN__
+    /* Some drivers wait for the GPU before they show a picture. Slow
+       computers prepare the next one in that time. */
+    if (d->small && !d->vr) {
+        /* Without the fence, that of the R36S would not start yet. */
+        d->fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        glFlush();
+        return;
+    }
+#endif
+    show_last(d);
 }

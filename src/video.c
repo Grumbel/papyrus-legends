@@ -28,7 +28,7 @@ static GLuint compile(GLenum type, const char *source)
     GLuint shader = glCreateShader(type);
 #ifdef PAPYRUS_GLES
     /* The shaders are valid in both languages after the first line. */
-    const char *parts[2] = { "#version 300 es\nprecision highp float;\n", strchr(source, '\n') + 1 };
+    const char *parts[2] = { "#version 300 es\nprecision highp float;\nprecision highp sampler2DArray;\n", strchr(source, '\n') + 1 };
     glShaderSource(shader, 2, parts, NULL);
 #else
     glShaderSource(shader, 1, &source, NULL);

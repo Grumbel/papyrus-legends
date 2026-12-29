@@ -21,12 +21,13 @@ enum {
 struct RenderVertex {
     float x, y, w, u, v;
     uint32_t color; /* An alpha of 0 means without the texture. */
+    uint32_t layer; /* See LayerPlace. */
 };
 
 struct RenderBatch {
     int first, count;
     int view; /* Of indices of the mesh, or -1 for other vertices. */
-    unsigned texture; /* Or 0 if nothing in it has one. */
+    unsigned texture; /* An array, or 0 if nothing in it has one. */
     bool hole; /* Infinitely far, so that everything drawn later is in front. */
 };
 
@@ -66,20 +67,38 @@ static const char vertex_source[] =
     "    gl_Position = vec4(position.xy * area.xy + position.z * area.zw, depth, position.z);\n"
     "}\n";
 
+/* The same for textures in layers. */
+static const char layer_source[] =
+    "#version 330 core\n"
+    "layout(location = 0) in vec3 position;\n"
+    "layout(location = 1) in vec2 coordinates;\n"
+    "layout(location = 2) in vec4 tint;\n"
+    "layout(location = 3) in float layer;\n"
+    "out vec3 uv;\n"
+    "out vec4 shade;\n"
+    "uniform float near;\n"
+    "uniform vec4 area;\n"
+    "void main() {\n"
+    "    uv = vec3(coordinates, layer);\n"
+    "    shade = tint;\n"
+    "    float depth = near > 0.0 ? position.z - 2.0 * near : 0.0;\n"
+    "    gl_Position = vec4(position.xy * area.xy + position.z * area.zw, depth, position.z);\n"
+    "}\n";
+
 static const char mesh_source[] =
     "#version 330 core\n"
     "layout(location = 0) in vec3 position;\n"
     "layout(location = 1) in vec2 coordinates;\n"
     "layout(location = 2) in vec2 corner;\n"
     "layout(location = 3) in vec4 kind;\n"
-    "out vec2 uv;\n"
+    "out vec3 uv;\n"
     "out vec4 shade;\n"
     "uniform vec4 area;\n"
     "uniform vec4 rows[3];\n"
     "uniform vec4 spread[2];\n"
     "uniform sampler2D palette;\n"
     "void main() {\n"
-    "    uv = coordinates;\n"
+    "    uv = vec3(coordinates, floor(kind.g * 255.0 + 0.5));\n"
     "    vec4 p = vec4(position, 1.0);\n"
     "    vec3 at = vec3(dot(rows[0], p), dot(rows[1], p), dot(rows[2], p));\n"
     "    at += corner.x * spread[0].xyz + corner.y * spread[1].xyz;\n"
@@ -114,9 +133,17 @@ static const char fragment_source[] =
     "uniform sampler2D image;\n"
     "void main() { color = mix(vec4(1.0), texture(image, uv), shade.a) * vec4(shade.rgb, 1.0); }\n";
 
+static const char layer_fragment_source[] =
+    "#version 330 core\n"
+    "in vec3 uv;\n"
+    "in vec4 shade;\n"
+    "out vec4 color;\n"
+    "uniform sampler2DArray image;\n"
+    "void main() { color = mix(vec4(1.0), texture(image, uv), shade.a) * vec4(shade.rgb, 1.0); }\n";
+
 static bool open_mesh(Renderer *r)
 {
-    r->mesh.program = video_program(mesh_source, fragment_source);
+    r->mesh.program = video_program(mesh_source, layer_fragment_source);
     if (!r->mesh.program)
         return false;
     r->mesh.area_location = glGetUniformLocation(r->mesh.program, "area");
@@ -159,6 +186,8 @@ static bool open_solid(Renderer *r)
     glBindVertexArray(r->solid.vertex_array);
     glGenBuffers(1, &r->solid.vertex_buffer);
     glBindBuffer(GL_ARRAY_BUFFER, r->solid.vertex_buffer);
+    glGenBuffers(1, &r->solid.index_buffer);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, r->solid.index_buffer);
     GLsizei stride = sizeof(CockpitVertex);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(CockpitVertex, position));
     glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, (void *)offsetof(CockpitVertex, color));
@@ -174,6 +203,11 @@ bool render_open(Renderer *r)
         return false;
     r->near_location = glGetUniformLocation(r->program, "near");
     r->area_location = glGetUniformLocation(r->program, "area");
+    r->layer_program = video_program(layer_source, layer_fragment_source);
+    if (!r->layer_program || !layers_open(&r->layers))
+        return false;
+    r->layer_near_location = glGetUniformLocation(r->layer_program, "near");
+    r->layer_area_location = glGetUniformLocation(r->layer_program, "area");
     render_area(r, NULL);
     glGenVertexArrays(1, &r->vertex_array);
     glBindVertexArray(r->vertex_array);
@@ -184,13 +218,18 @@ bool render_open(Renderer *r)
     glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(struct RenderVertex, u));
     glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride,
                           (void *)offsetof(struct RenderVertex, color));
-    for (unsigned i = 0; i < 3; ++i)
+    glVertexAttribPointer(3, 1, GL_UNSIGNED_INT, GL_FALSE, stride, (void *)offsetof(struct RenderVertex, layer));
+    for (unsigned i = 0; i < 4; ++i)
         glEnableVertexAttribArray(i);
     glGenTextures(1, &r->white);
     glBindTexture(GL_TEXTURE_2D, r->white);
     const uint32_t white = 0xffffffff;
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &white);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glGenTextures(1, &r->white_layer);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, r->white_layer);
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, 1, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &white);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     return open_mesh(r) && open_solid(r);
 }
 
@@ -202,6 +241,7 @@ void render_area(Renderer *r, const float area[4])
 
 void render_close(Renderer *r)
 {
+    layers_close(&r->layers);
     SDL_free(r->cameras);
     SDL_free(r->bases);
     SDL_free(r->matches);
@@ -406,36 +446,10 @@ void render_pose(Renderer *r, const Scene *previous, const Scene *current, uint6
 
 /* Drawing */
 
-static unsigned get_texture(Renderer *r, const SceneCapture *c, int index)
+/* NULL if there is no texture. */
+static const LayerPlace *get_texture(Renderer *r, const SceneCapture *c, int index)
 {
-    if (index < 0)
-        return 0;
-    if (r->textures[index] && r->palettes[index] == r->palette)
-        return r->textures[index];
-    const Texture *t = c->textures[index];
-    size_t size = (size_t)t->width * (size_t)t->height;
-    uint32_t *pixels = SDL_malloc(size * sizeof *pixels);
-    if (!pixels)
-        return r->white;
-    for (size_t i = 0; i < size; ++i)
-        pixels[i] = t->transparent && t->pixels[i] == game->key_color ? 0 : r->colors[t->pixels[i]];
-    bool fresh = !r->textures[index];
-    if (fresh)
-        glGenTextures(1, &r->textures[index]);
-    glBindTexture(GL_TEXTURE_2D, r->textures[index]);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, t->width, t->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-    glGenerateMipmap(GL_TEXTURE_2D);
-    if (fresh) {
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, t->repeat_u ? GL_REPEAT : GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, t->repeat_v ? GL_REPEAT : GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        if (SDL_GL_ExtensionSupported("GL_EXT_texture_filter_anisotropic"))
-            glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 8);
-    }
-    r->palettes[index] = r->palette;
-    SDL_free(pixels);
-    return r->textures[index];
+    return index < 0 ? NULL : layers_use(&r->layers, c->textures[index], index, r->colors, r->palette);
 }
 
 static void set_palette(Renderer *r, const uint32_t colors[256])
@@ -637,13 +651,17 @@ static void add_item(Renderer *r, const SceneCapture *c, const Scene *scene,
             project(eye, at[0], at[1] - left, at[2] - up),
             project(eye, at[0], at[1] + left, at[2] - up),
         };
-        quad[1].u = quad[2].u = quad[2].v = quad[3].v = 1;
-        add_triangles(r, get_texture(r, c, item->texture), quad, 4);
+        const LayerPlace *place = get_texture(r, c, item->texture);
+        for (int i = 0; i < 4; ++i) {
+            quad[i].u = i == 1 || i == 2 ? place->width : 0;
+            quad[i].v = i > 1 ? place->height : 0;
+            quad[i].layer = place->layer;
+        }
+        add_triangles(r, place->array, quad, 4);
         return;
     }
 
     struct RenderVertex out[64];
-    const Texture *texture = item->texture >= 0 ? c->textures[item->texture] : NULL;
     if (item->count < 2 || item->count > (int)SDL_arraysize(out))
         return;
     unsigned outside = 15; /* Sides that all corners are beyond. */
@@ -659,17 +677,26 @@ static void add_item(Renderer *r, const SceneCapture *c, const Scene *scene,
         float across = out[i].x * r->area[0] + out[i].w * r->area[2], up = out[i].y * r->area[1] + out[i].w * r->area[3];
         outside &= (across < -out[i].w ? 1u : 0) | (across > out[i].w ? 2u : 0) | (up < -out[i].w ? 4u : 0) |
                    (up > out[i].w ? 8u : 0);
-        if (texture) {
-            out[i].u = (in[i].u + 0.5f) / (float)texture->width;
-            out[i].v = (in[i].v + 0.5f) / (float)texture->height;
-        } else {
-            out[i].color = r->colors[item->color];
+    }
+    if (outside && item->count > 2)
+        return;
+    const LayerPlace *place = get_texture(r, c, item->texture);
+    if (place) {
+        const Texture *t = c->textures[item->texture];
+        float across = place->width / (float)t->width, down = place->height / (float)t->height;
+        for (int i = 0; i < item->count; ++i) {
+            out[i].u = (in[i].u + 0.5f) * across;
+            out[i].v = (in[i].v + 0.5f) * down;
+            out[i].layer = place->layer;
         }
+    } else {
+        for (int i = 0; i < item->count; ++i)
+            out[i].color = r->colors[item->color];
     }
     if (item->count == 2)
         add_line(r, segment, out);
-    else if (!outside)
-        add_triangles(r, get_texture(r, c, item->texture), out, item->count);
+    else
+        add_triangles(r, place ? place->array : 0, out, item->count);
 }
 
 /* The track */
@@ -760,7 +787,8 @@ static void walk_mesh(const MeshWalk *w, int index, int visible)
     case MESH_NOTHING:
         return;
     case MESH_POLYGON:
-        get_batch(r, w->view, get_texture(r, w->capture, node->texture))->count += node->count;
+        get_batch(r, w->view, node->texture < 0 ? 0 : get_texture(r, w->capture, node->texture)->array)->count +=
+            node->count;
         r->mesh.indices = reserve(r->mesh.indices, r->mesh.index_count + node->count, &r->mesh.index_space,
                                   sizeof *r->mesh.indices);
         memcpy(r->mesh.indices + r->mesh.index_count, mesh->indices + node->first,
@@ -840,16 +868,40 @@ static bool fill_buffer(GLenum target, const void *data, int count, size_t size,
     return true;
 }
 
+/* Gives a new mesh to OpenGL. Its textures get places that do not change. */
+static void load_mesh(Renderer *r, const SceneCapture *c, const Mesh *mesh)
+{
+    if (r->mesh.id == mesh->id)
+        return;
+    size_t size = (size_t)mesh->vertex_count * sizeof *mesh->vertices;
+    MeshVertex *vertices = SDL_malloc(size);
+    if (!vertices)
+        abort();
+    memcpy(vertices, mesh->vertices, size);
+    layers_release(&r->layers);
+    for (int i = 0; i < mesh->node_count; ++i) {
+        const MeshNode *node = &mesh->nodes[i];
+        if (node->kind != MESH_POLYGON || node->texture < 0)
+            continue;
+        const LayerPlace *place = layers_keep(&r->layers, c->textures[node->texture], node->texture);
+        for (int k = node->first; k < node->first + node->count; ++k) {
+            const MeshVertex *in = &mesh->vertices[mesh->indices[k]];
+            MeshVertex *out = &vertices[mesh->indices[k]];
+            out->u = in->u * place->width;
+            out->v = in->v * place->height;
+            out->layer = place->layer;
+        }
+    }
+    r->mesh.id = mesh->id;
+    glBindBuffer(GL_ARRAY_BUFFER, r->mesh.vertex_buffer);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)size, vertices, GL_STATIC_DRAW);
+    SDL_free(vertices);
+}
+
 /* Prepares what the views of the mesh have in common. */
-static bool bind_mesh(Renderer *r, const Mesh *mesh)
+static bool bind_mesh(Renderer *r)
 {
     glBindVertexArray(r->mesh.vertex_array);
-    if (r->mesh.id != mesh->id) {
-        r->mesh.id = mesh->id;
-        glBindBuffer(GL_ARRAY_BUFFER, r->mesh.vertex_buffer);
-        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)mesh->vertex_count * sizeof *mesh->vertices),
-                     mesh->vertices, GL_STATIC_DRAW);
-    }
     if (!fill_buffer(GL_ELEMENT_ARRAY_BUFFER, r->mesh.indices, r->mesh.index_count, sizeof *r->mesh.indices,
                      BUFFER_INDICES, &r->mesh.buffer_used, &r->mesh.buffer_space))
         return false;
@@ -865,18 +917,22 @@ static bool bind_mesh(Renderer *r, const Mesh *mesh)
     return true;
 }
 
-static void flush(Renderer *r, const Mesh *mesh)
+/* Draws the batches, whose textures are arrays with layers if layered. */
+static void flush(Renderer *r, bool layered)
 {
+    const unsigned program = layered ? r->layer_program : r->program;
+    const int near_location = layered ? r->layer_near_location : r->near_location;
+    const GLenum target = layered ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
     if (!r->batch_count)
         return;
     glActiveTexture(GL_TEXTURE0);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    if (r->mesh.index_count && !bind_mesh(r, mesh))
+    if (r->mesh.index_count && !bind_mesh(r))
         return;
-    glUseProgram(r->program);
-    glUniform1f(r->near_location, r->near);
-    glUniform4fv(r->area_location, 1, r->area);
+    glUseProgram(program);
+    glUniform1f(near_location, r->near);
+    glUniform4fv(layered ? r->layer_area_location : r->area_location, 1, r->area);
     glBindVertexArray(r->vertex_array);
     glBindBuffer(GL_ARRAY_BUFFER, r->vertex_buffer);
     if (!fill_buffer(GL_ARRAY_BUFFER, r->vertices, r->vertex_count, sizeof *r->vertices, BUFFER_VERTICES,
@@ -886,10 +942,10 @@ static void flush(Renderer *r, const Mesh *mesh)
     unsigned bound = 0;
     for (int i = 0; i < r->batch_count; ++i) {
         const struct RenderBatch *batch = &r->batches[i];
-        unsigned texture = batch->texture ? batch->texture : r->white;
+        unsigned texture = batch->texture ? batch->texture : layered ? r->white_layer : r->white;
         if (batch->view != view) {
             if (view < 0 || batch->view < 0) {
-                glUseProgram(batch->view < 0 ? r->program : r->mesh.program);
+                glUseProgram(batch->view < 0 ? program : r->mesh.program);
                 glBindVertexArray(batch->view < 0 ? r->vertex_array : r->mesh.vertex_array);
             }
             view = batch->view;
@@ -899,9 +955,9 @@ static void flush(Renderer *r, const Mesh *mesh)
             }
         }
         if (view < 0 && r->near > 0 && batch->hole != (i > 0 && r->batches[i - 1].hole))
-            glUniform1f(r->near_location, batch->hole ? r->near * 1e-6f : r->near);
+            glUniform1f(near_location, batch->hole ? r->near * 1e-6f : r->near);
         if (texture != bound)
-            glBindTexture(GL_TEXTURE_2D, texture);
+            glBindTexture(target, texture);
         bound = texture;
         if (view < 0)
             glDrawArrays(GL_TRIANGLES, r->buffer_used + batch->first, batch->count);
@@ -917,9 +973,10 @@ static void start(Renderer *r)
 {
     r->vertex_count = r->batch_count = r->mesh.index_count = r->mesh.view_count = 0;
     ++r->view;
+    layers_start(&r->layers);
 }
 
-void render_segment(Renderer *r, const SceneCapture *c, const Scene *scene,
+void render_prepare(Renderer *r, const SceneCapture *c, const Scene *scene,
                     const SceneSegment *segment, const uint32_t colors[256], const Transform *eye)
 {
     set_palette(r, colors);
@@ -929,8 +986,10 @@ void render_segment(Renderer *r, const SceneCapture *c, const Scene *scene,
        what the eye looks at has to be in front of the rest. */
     int ahead = scene->track_ahead, behind = scene->track_behind, near = scene->track_near;
     bool swap = scene->along == (!eye || eye->rotation[0] >= 0) && behind >= ahead && near >= behind;
-    if (scene->mesh)
+    if (scene->mesh) {
+        load_mesh(r, c, scene->mesh);
         sort_spots(r, scene, segment);
+    }
     for (int i = 0; i < scene->item_count; ++i) {
         int at = i;
         if (swap && i >= ahead && i < near)
@@ -950,7 +1009,18 @@ void render_segment(Renderer *r, const SceneCapture *c, const Scene *scene,
         if (!eye || !item->wheel || scene->car < 0)
             add_item(r, c, scene, segment, item, eye);
     }
-    flush(r, scene->mesh);
+}
+
+void render_prepared(Renderer *r)
+{
+    flush(r, true);
+}
+
+void render_segment(Renderer *r, const SceneCapture *c, const Scene *scene,
+                    const SceneSegment *segment, const uint32_t colors[256], const Transform *eye)
+{
+    render_prepare(r, c, scene, segment, colors, eye);
+    flush(r, true);
 }
 
 typedef struct {
@@ -1005,7 +1075,7 @@ void render_car(Renderer *r, const SceneCapture *c, const Scene *scene, const ui
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_ALWAYS);
     r->near = (float)near;
-    flush(r, NULL);
+    flush(r, true);
     r->near = 0;
     glDisable(GL_DEPTH_TEST);
 }
@@ -1034,9 +1104,45 @@ void render_cockpit(Renderer *r, const CockpitVertex *in, int count, bool fan, u
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
     r->near = (float)(0.02 * units);
-    flush(r, NULL);
+    flush(r, false);
     r->near = 0;
     glDisable(GL_DEPTH_TEST);
+}
+
+/* Gives the triangles to OpenGL. Neighbours share their corners, so that
+   the GPU has less to do. */
+static void load_solid(Renderer *r, const CockpitVertex *in, int count)
+{
+    int size = 1, unique = 0;
+    while (size < 2 * count)
+        size *= 2;
+    CockpitVertex *vertices = SDL_malloc((size_t)count * sizeof *vertices);
+    uint32_t *indices = SDL_malloc((size_t)count * sizeof *indices);
+    int *table = SDL_calloc((size_t)size, sizeof *table); /* From 1 on. */
+    if (!vertices || !indices || !table)
+        abort();
+    for (int i = 0; i < count; ++i) {
+        uint32_t words[4], hash = 2166136261u;
+        memcpy(words, in[i].position, 12);
+        words[3] = in[i].color;
+        for (int k = 0; k < 4; ++k)
+            hash = (hash ^ words[k] ^ words[k] >> 15) * 16777619u;
+        hash ^= hash >> 16;
+        int at = (int)(hash & (uint32_t)(size - 1));
+        while (table[at] && memcmp(&vertices[table[at] - 1], &in[i], sizeof *in))
+            at = (at + 1) & (size - 1);
+        if (!table[at]) {
+            vertices[unique] = in[i];
+            table[at] = ++unique;
+        }
+        indices[i] = (uint32_t)table[at] - 1;
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, r->solid.vertex_buffer);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)unique * sizeof *vertices), vertices, GL_STATIC_DRAW);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)((size_t)count * sizeof *indices), indices, GL_STATIC_DRAW);
+    SDL_free(vertices);
+    SDL_free(indices);
+    SDL_free(table);
 }
 
 void render_solid(Renderer *r, const CockpitVertex *vertices, int count, unsigned version, double units,
@@ -1055,15 +1161,14 @@ void render_solid(Renderer *r, const CockpitVertex *vertices, int count, unsigne
     glBindVertexArray(r->solid.vertex_array);
     if (version != r->solid.version) {
         r->solid.version = version;
-        glBindBuffer(GL_ARRAY_BUFFER, r->solid.vertex_buffer);
-        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)count * sizeof *vertices), vertices, GL_STATIC_DRAW);
+        load_solid(r, vertices, count);
     }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, r->white);
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
-    glDrawArrays(GL_TRIANGLES, 0, count);
+    glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT, (void *)0);
     glDisable(GL_DEPTH_TEST);
 }
 
@@ -1081,5 +1186,5 @@ void render_picture(Renderer *r, unsigned texture, bool bottom_up, double distan
     quad[2].v = quad[3].v = !bottom_up;
     start(r);
     add_triangles(r, texture, quad, 4);
-    flush(r, NULL);
+    flush(r, false);
 }

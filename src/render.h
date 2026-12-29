@@ -5,6 +5,7 @@
 #define PAPYRUS_RENDER_H
 
 #include "cockpit.h"
+#include "layers.h"
 #include "scene.h"
 
 /* Draws captured scenes with OpenGL. */
@@ -14,8 +15,9 @@ typedef struct {
     bool hole; /* What is added now makes room in the depth buffer. */
     float near; /* Clip what is closer, in the game's units, unless it is 0. */
     unsigned program, vertex_array, vertex_buffer, white;
-    unsigned textures[MAX_TEXTURES];
-    uint64_t palettes[MAX_TEXTURES]; /* The colors that each texture was made with. */
+    unsigned layer_program, white_layer;
+    int layer_near_location, layer_area_location;
+    Layers layers;
     uint32_t colors[256];
     uint64_t palette;
 
@@ -39,7 +41,7 @@ typedef struct {
     /* The cockpit without its panel. */
     struct {
         int near_location, light_location, area_location, rows_location;
-        unsigned program, vertex_array, vertex_buffer, version;
+        unsigned program, vertex_array, vertex_buffer, index_buffer, version;
     } solid;
 
     /* The track, see mesh.h. */
@@ -78,6 +80,12 @@ void render_pose(Renderer *r, const Scene *previous, const Scene *current, uint6
    the view if it is not NULL. */
 void render_segment(Renderer *r, const SceneCapture *c, const Scene *scene,
                     const SceneSegment *segment, const uint32_t colors[256], const Transform *eye);
+
+/* The same in two steps. Nothing else may be drawn between them, but the
+   first one draws nothing. */
+void render_prepare(Renderer *r, const SceneCapture *c, const Scene *scene,
+                    const SceneSegment *segment, const uint32_t colors[256], const Transform *eye);
+void render_prepared(Renderer *r);
 
 /* Draws the player's car around the eye, and fills the depth buffer if there
    is one. Leaves out what is closer than near. If it is open, there is room

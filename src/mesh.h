@@ -16,7 +16,8 @@ struct SceneCapture;
 typedef struct {
     float x, y, z, u, v;
     float across, up; /* Corners of a picture that faces the camera, in texels. */
-    uint8_t color, unused[2], textured; /* 255 if it is. */
+    uint8_t color, layer; /* The renderer sets the latter, see LayerPlace. */
+    uint8_t unused, textured; /* 255 if it is. */
 } MeshVertex;
 
 typedef enum {

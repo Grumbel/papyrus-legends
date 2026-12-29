@@ -59,6 +59,8 @@ docs/REVERSE_ENGINEERING.md the original executables.
 - `stockcar.c`: that of the NASCAR games.
 - `solid.c`: lit shapes that both are made of.
 - `render.c`: draws scenes with OpenGL and interpolates motion.
+- `layers.c`: the textures of the games in texture arrays, because each change
+  of the texture costs time.
 - `menu.c`: the menu of this program, drawn into a picture. `font.h` is its
   font.
 - `settings.c`: the settings file.

@@ -59,6 +59,7 @@ bool gl_load(void);
     X(glDeleteProgram) \
     X(glDeleteRenderbuffers) \
     X(glDeleteShader) \
+    X(glDeleteSync) \
     X(glDeleteTextures) \
     X(glDepthFunc) \
     X(glDisable) \
@@ -66,6 +67,8 @@ bool gl_load(void);
     X(glDrawElements) \
     X(glEnable) \
     X(glEnableVertexAttribArray) \
+    X(glFenceSync) \
+    X(glFlush) \
     X(glFramebufferRenderbuffer) \
     X(glFramebufferTexture2D) \
     X(glGenBuffers) \
@@ -90,9 +93,11 @@ bool gl_load(void);
     X(glRenderbufferStorageMultisample) \
     X(glShaderSource) \
     X(glTexImage2D) \
+    X(glTexImage3D) \
     X(glTexParameterf) \
     X(glTexParameteri) \
     X(glTexSubImage2D) \
+    X(glTexSubImage3D) \
     X(glUniform1f) \
     X(glUniform1i) \
     X(glUniform4fv) \
@@ -127,6 +132,7 @@ GL_FUNCTIONS(GL_DECLARE)
 #define glDeleteProgram papyrus_glDeleteProgram
 #define glDeleteRenderbuffers papyrus_glDeleteRenderbuffers
 #define glDeleteShader papyrus_glDeleteShader
+#define glDeleteSync papyrus_glDeleteSync
 #define glDeleteTextures papyrus_glDeleteTextures
 #define glDepthFunc papyrus_glDepthFunc
 #define glDisable papyrus_glDisable
@@ -134,6 +140,8 @@ GL_FUNCTIONS(GL_DECLARE)
 #define glDrawElements papyrus_glDrawElements
 #define glEnable papyrus_glEnable
 #define glEnableVertexAttribArray papyrus_glEnableVertexAttribArray
+#define glFenceSync papyrus_glFenceSync
+#define glFlush papyrus_glFlush
 #define glFramebufferRenderbuffer papyrus_glFramebufferRenderbuffer
 #define glFramebufferTexture2D papyrus_glFramebufferTexture2D
 #define glGenBuffers papyrus_glGenBuffers
@@ -158,9 +166,11 @@ GL_FUNCTIONS(GL_DECLARE)
 #define glRenderbufferStorageMultisample papyrus_glRenderbufferStorageMultisample
 #define glShaderSource papyrus_glShaderSource
 #define glTexImage2D papyrus_glTexImage2D
+#define glTexImage3D papyrus_glTexImage3D
 #define glTexParameterf papyrus_glTexParameterf
 #define glTexParameteri papyrus_glTexParameteri
 #define glTexSubImage2D papyrus_glTexSubImage2D
+#define glTexSubImage3D papyrus_glTexSubImage3D
 #define glUniform1f papyrus_glUniform1f
 #define glUniform1i papyrus_glUniform1i
 #define glUniform4fv papyrus_glUniform4fv

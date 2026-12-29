@@ -34,6 +34,8 @@ typedef struct {
     int mirror_divide[2]; /* Of the size of the textures. */
     bool small;           /* The window, so less detail is enough. */
     unsigned pictures;
+    bool drawing; /* The last picture is not shown yet. */
+    struct __GLsync *fence; /* After it. */
     uint64_t cockpit_time; /* Of the scene that the cockpit was prepared for. */
     bool cockpit_small;
     uint64_t text_time; /* The same for the text. */
