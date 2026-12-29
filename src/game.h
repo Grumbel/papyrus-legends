@@ -14,6 +14,8 @@ typedef enum {
     GAME_CONTROLS_READ,       /* In it, before the driving aids. */
     GAME_FLIPPED,             /* End of the copy to the screen. */
     GAME_FLIPPED_SVGA,
+    GAME_COPY_SVGA,           /* Loops that svga.c replaces. */
+    GAME_COPY_TRANSPARENT,
 
     /* Drawing routines, which take a description at ESI. */
     GAME_DRAW_FLAT,

@@ -5,7 +5,69 @@
 
 #include <stdio.h>
 
-enum { WINDOW = 0xa0000, MODE = 0x101 };
+#include "game.h"
+
+enum { WINDOW = 0xa0000, MODE = 0x101, PORT_TRANSPARENT = 0xeb };
+
+static const struct {
+    GameAddress place;
+    uint8_t size, original[19], replacement[19];
+} patches[] = {
+    /* Copies EAX times 4 bytes from EBX to EDX, one at a time. */
+    { GAME_COPY_SVGA, 19,
+      { 0x48, 0x83, 0xf8, 0xff, 0x74, 0xcf, 0x83, 0xc2, 0x04, 0x8b, 0x0b, 0x83, 0xc3, 0x04, 0x89, 0x4a, 0xfc,
+        0xeb, 0xed },
+      { 0x56, 0x57,             /* push esi; push edi */
+        0x89, 0xde, 0x89, 0xd7, /* mov esi,ebx; mov edi,edx */
+        0x89, 0xc1, 0xf3, 0xa5, /* mov ecx,eax; rep movsd */
+        0x89, 0xf3, 0x5f, 0x5e, /* mov ebx,esi; pop edi; pop esi */
+        0xeb, 0xc5,             /* jmp to where the loop ended */
+        0x90, 0x90, 0x90 } },
+    /* EBP times 4 pixels from ESI to EDI, without those of color 0. */
+    { GAME_COPY_TRANSPARENT, 4, { 0x8b, 0x06, 0x85, 0xc0 },
+      { 0xe6, PORT_TRANSPARENT, /* out PORT_TRANSPARENT,al */
+        0xeb, 0x29 } },         /* jmp to the end of the loop */
+};
+
+void svga_patch(Machine *m)
+{
+    for (size_t i = 0; game && i < sizeof patches / sizeof *patches; ++i) {
+        if (!game_has(patches[i].place))
+            continue;
+        uint32_t address = game_at(patches[i].place);
+        if (memcmp(m->memory + address, patches[i].original, patches[i].size))
+            continue;
+        memcpy(m->memory + address, patches[i].replacement, patches[i].size);
+        uc_ctl_remove_cache(m->uc, address, address + patches[i].size);
+    }
+}
+
+bool svga_port(Machine *m, unsigned port)
+{
+    if (port != PORT_TRANSPARENT)
+        return false;
+    uint32_t from, to, count;
+    uc_reg_read(m->uc, UC_X86_REG_ESI, &from);
+    uc_reg_read(m->uc, UC_X86_REG_EDI, &to);
+    uc_reg_read(m->uc, UC_X86_REG_EBP, &count);
+    uint32_t size = 4 * count;
+    if (count <= MEMORY_SIZE / 4 && from <= MEMORY_SIZE - size && to <= MEMORY_SIZE - size) {
+        for (uint32_t i = 0; i < size; i += 4) {
+            if (!load32(m, from + i))
+                continue;
+            for (uint32_t k = i; k < i + 4; ++k)
+                if (m->memory[from + k])
+                    m->memory[to + k] = m->memory[from + k];
+        }
+    }
+    from += size;
+    to += size;
+    count = 0;
+    uc_reg_write(m->uc, UC_X86_REG_ESI, &from);
+    uc_reg_write(m->uc, UC_X86_REG_EDI, &to);
+    uc_reg_write(m->uc, UC_X86_REG_EBP, &count);
+    return true;
+}
 
 static void mode_information(Machine *m, uint32_t at)
 {

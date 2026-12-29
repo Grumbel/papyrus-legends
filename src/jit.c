@@ -410,7 +410,7 @@ static void decode_known(Reader *r, Instruction *i, unsigned opcode, bool wide)
             i->immediate = next_immediate(r, bits);
         } else if (function < 4) {
             i->op = function == 2 ? OP_NOT : OP_NEG;
-        } else if (bits == 32) {
+        } else if (bits == 32 || (bits == 16 && function < 6)) {
             i->op = function < 6 ? OP_WIDE_MUL : OP_DIV;
             i->is_signed = function & 1;
         } else {
@@ -720,10 +720,9 @@ static void plan_flags(Instruction *list, int count, uint8_t used_after)
         i->keep_carry = stored & C;
         live = (uint8_t)((live & ~i->writes) | i->reads);
         stored = (uint8_t)((stored & ~i->writes) | (i->native ? 0 : i->reads));
-        /* The interpreter does shifts that may leave the flags alone, and
-           those whose overflow is odd. */
+        /* The interpreter does shifts that may leave the flags alone. */
         if ((i->op == OP_SHIFT && i->by_cl && live) ||
-            (i->op == OP_DOUBLE_SHIFT && ((i->by_cl && live) || (i->function && i->store)))) {
+            (i->op == OP_DOUBLE_SHIFT && i->by_cl && live)) {
             set_interpret(i, 0);
             live = stored = MOST;
         }
@@ -1374,11 +1373,27 @@ static void emit_double_shift(Emitter *e, const Instruction *i)
         else
             emit(j, 0xd360fc00 | T3 << 5 | r); /* lsr r,T3,32 */
     } else {
-        if (i->store & ~Z) { /* Only to the left. */
+        bool carries = i->store & ~Z;
+        if (carries && right) {
+            /* The last bit that leaves, and what was there before that. */
+            bits_unsigned(j, T3, a, count - 1, 1);
+            if (count > 1)
+                extract(j, T4, b, a, count - 1);
+            else
+                move(j, T4, a);
+        } else if (carries) {
             shift_left(j, T3, a, count - 1);
             logic_immediate(j, AND, T3, T3, 0xc0000000, T4);
         }
         extract(j, r, right ? b : a, right ? a : b, right ? count : 32 - count);
+        if (carries && right) {
+            /* OF is whether the sign changed. */
+            op3(j, EOR, T4, T4, r);
+            shift_right(j, T4, T4, 31);
+            op3(j, EOR, T4, T4, T3);
+            op3_shifted(j, ORR, T3, T4, T3, 1);
+            shift_left(j, T3, T3, 30);
+        }
         store_shift_flags(e, i, r);
     }
     put(e, &i->to, 32, r, at);
@@ -1405,8 +1420,40 @@ static void store_product_flags(Emitter *e, const Instruction *i, bool is_signed
     store_pair(j, T2, carries, offsetof(Cpu, result));
 }
 
+/* AX times another 16 bits, to DX and AX. */
+static void emit_short_multiply(Emitter *e, const Instruction *i)
+{
+    Jit *j = e->j;
+    unsigned at = 0, b = get(e, i, &i->to, 16, T1, &at);
+    if (i->is_signed) {
+        bits_signed(j, T0, G(EAX), 0, 16);
+        bits_signed(j, T1, b, 0, 16);
+    } else {
+        bits_unsigned(j, T0, G(EAX), 0, 16);
+        bits_unsigned(j, T1, b, 0, 16);
+    }
+    op3(j, 0x1b007c00, T2, T0, T1); /* mul */
+    shift_right(j, T4, T2, 16);
+    bits_insert(j, G(EAX), T2, 0, 16);
+    bits_insert(j, G(EDX), T4, 0, 16);
+    if (!i->store)
+        return;
+    bits_signed(j, T5, T2, 0, 16);
+    if (i->is_signed)
+        op3(j, SUBS, ZERO, T2, T5);
+    else
+        add_immediate(j, SUBS, ZERO, T4, 0, T3);
+    set_if(j, T3, NE);
+    shift_left(j, T3, T3, 31);
+    store_pair(j, T5, T3, offsetof(Cpu, result));
+}
+
 static void emit_multiply(Emitter *e, const Instruction *i)
 {
+    if (i->bits == 16) {
+        emit_short_multiply(e, i);
+        return;
+    }
     Jit *j = e->j;
     unsigned at = 0, a, b;
     bool wide = i->op == OP_WIDE_MUL, is_signed = !wide || i->is_signed;

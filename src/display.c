@@ -227,22 +227,28 @@ static void draw_picture(Display *d, const Scene *scene, const Picture *screen, 
 }
 
 /* Text over the windscreen of a stock car is brighter than the picture of
-   the car there, and has a dark shadow. */
-static void copy_bright(const Picture *screen, const uint32_t colors[256], Picture *out)
+   the car there, and has a dark shadow. Returns whether there is any. */
+static bool copy_bright(const Picture *screen, const uint32_t colors[256], Picture *out)
 {
     int width = screen->width, height = screen->height;
+    bool bright[256], found = false;
+    for (int i = 0; i < 256; ++i) {
+        uint32_t color = colors[i];
+        bright[i] = i != game->key_color &&
+                    SDL_max(SDL_max(color & 0xff, color >> 8 & 0xff), color >> 16 & 0xff) >= 150;
+    }
     for (int y = 2; y < height - 2; ++y) {
         for (int x = 2; x < width - 2; ++x) {
             int at = y * width + x;
-            uint32_t color = colors[screen->pixels[at]];
-            uint32_t level = SDL_max(SDL_max(color & 0xff, color >> 8 & 0xff), color >> 16 & 0xff);
-            if (screen->pixels[at] == game->key_color || level < 150 ||
+            if (!bright[screen->pixels[at]] ||
                 !stockcar_text_place((double)x * VGA_WIDTH / width, (double)y * VGA_HEIGHT / height))
                 continue;
+            found = true;
             for (int v = -2; v <= 2; ++v)
                 memcpy(out->pixels + at + v * width - 2, screen->pixels + at + v * width - 2, 5);
         }
     }
+    return found;
 }
 
 /* The part above the dashboard: text, messages and sparks. */
@@ -250,20 +256,26 @@ static void draw_text(Display *d, const Scene *scene, const Transform *eye)
 {
     static Picture picture;
     const Picture *screen = &scene->screen;
-    int width = screen->width, last = game->text_height * screen->height / VGA_HEIGHT * width;
-    picture.width = width;
-    picture.height = screen->height;
-    memset(picture.pixels, game->key_color, (size_t)(width * screen->height));
-    if (game->stock_car)
-        copy_bright(screen, d->video.colors, &picture);
-    for (int i = 0; i < last && !game->stock_car; ++i) {
-        /* The edge of the windscreen is a line of one pixel. */
-        bool line = i >= last - 12 * width && (screen->pixels[i - width] == game->key_color ||
-                                               screen->pixels[i + width] == game->key_color);
-        if (!line)
-            picture.pixels[i] = screen->pixels[i];
+    /* There are several pictures of each scene. */
+    if (scene->time != d->text_time) {
+        int width = screen->width, last = game->text_height * screen->height / VGA_HEIGHT * width;
+        d->text_time = scene->time;
+        d->has_text = !game->stock_car;
+        picture.width = width;
+        picture.height = screen->height;
+        memset(picture.pixels, game->key_color, (size_t)(width * screen->height));
+        if (game->stock_car)
+            d->has_text = copy_bright(screen, d->video.colors, &picture);
+        for (int i = 0; i < last && !game->stock_car; ++i) {
+            /* The edge of the windscreen is a line of one pixel. */
+            bool line = i >= last - 12 * width && (screen->pixels[i - width] == game->key_color ||
+                                                   screen->pixels[i + width] == game->key_color);
+            if (!line)
+                picture.pixels[i] = screen->pixels[i];
+        }
     }
-    draw_picture(d, scene, &picture, d->settings->vr_text / 100.0, eye);
+    if (d->has_text)
+        draw_picture(d, scene, &picture, d->settings->vr_text / 100.0, eye);
 }
 
 static void prepare_cockpit(Display *d, const Scene *scene)

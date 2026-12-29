@@ -46,7 +46,8 @@ docs/REVERSE_ENGINEERING.md the original executables.
 - `input.c`: keyboard scan codes.
 - `pad.c`: gamepad driving and button bindings.
 - `game.c`: addresses inside the games and other differences between them.
-- `svga.c`: the VESA mode of the later games.
+- `svga.c`: the VESA mode of the later games, and faster copies of pixels for
+  NASCAR Racing 2.
 - `scene.c`: captures what the game draws in 3D, and hands scenes to the
   main thread. NASCAR Racing 2 has another 3D engine than the others.
 - `track.c`: chooses the sections of the track that the games draw.

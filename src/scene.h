@@ -118,7 +118,7 @@ typedef struct SceneCapture {
     Texture *textures[MAX_TEXTURES];
     int texture_count;
     struct TextureSlot *slots;
-    uint32_t frame;
+    uint32_t frame, files_frame; /* That of the last files that the game read. */
     int width, height; /* Of the last picture and the back buffer. */
 
     /* The matrix that each of the game's matrix records holds. */

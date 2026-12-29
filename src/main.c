@@ -39,7 +39,9 @@ enum {
     IRQ_SOUND = 7,
     PIT_HZ = 1193182,
     FRAME_NS = 1000000000 / 70,
-    CLOCK_INTERVAL = 128 / CPU_BLOCKS_PER_HOOK, /* Between looks at the host clock. */
+    CLOCK_INTERVAL = 128 / CPU_BLOCKS_PER_HOOK, /* Least number of blocks between looks at the clock, */
+    MOST_INTERVALS = 8,
+    LOOK_NS = 10000, /* which are at least this long apart if that allows. */
     MAX_STEPS = 256,
     MAX_EVENTS = 256,
     WATCH_LIMIT = 1000,
@@ -73,9 +75,9 @@ typedef struct {
     Sound *sound;
 
     uint32_t entry;
-    uint64_t start, now, next_frame;
+    uint64_t start, now, next_frame, port_time;
     uint64_t script_start; /* Scripts go on while the game is paused. */
-    unsigned countdown;
+    unsigned countdown, interval;
     uint32_t block_address;
     bool stopping;
     bool pausing; /* Stop for the menu. */
@@ -322,8 +324,11 @@ static uint32_t on_in(uc_engine *uc, uint32_t port, int size, void *user)
     (void)uc;
     (void)size;
     Host *h = user;
+    /* The last look at the clock may be too long ago for those who wait. */
+    if (sound_owns_port(port) || port == 0x3da)
+        h->port_time = SDL_GetTicksNS() - h->start;
     if (sound_owns_port(port))
-        return sound_read(h->sound, port, h->now);
+        return sound_read(h->sound, port, h->port_time);
     uint32_t value;
     if (port >= 0xe0 && port < 0xe8 && scene_port_in(&h->capture, port, &value))
         return value;
@@ -352,7 +357,7 @@ static uint32_t on_in(uc_engine *uc, uint32_t port, int size, void *user)
     }
     case 0x3da:
         /* 70 Hz frames with a blanking period of about 1.3 ms. */
-        return (h->now % FRAME_NS) > FRAME_NS * 10ull / 11 ? 9 : 0;
+        return (h->port_time % FRAME_NS) > FRAME_NS * 10ull / 11 ? 9 : 0;
     }
     return 0xff;
 }
@@ -363,10 +368,10 @@ static void on_out(uc_engine *uc, uint32_t port, int size, uint32_t value, void 
     (void)size;
     Host *h = user;
     if (sound_owns_port(port)) {
-        sound_write(h->sound, port, (uint8_t)value, h->now);
+        sound_write(h->sound, port, (uint8_t)value, SDL_GetTicksNS() - h->start);
         return;
     }
-    if (port >= 0xe0 && port < 0xf0 && scene_port(&h->capture, port))
+    if (port >= 0xe0 && port < 0xf0 && (scene_port(&h->capture, port) || svga_port(&h->machine, port)))
         return;
     switch (port) {
     case 0x20:
@@ -591,8 +596,13 @@ static void on_block(uc_engine *uc, uint64_t address, uint32_t size, void *user)
     Host *h = user;
     if (--h->countdown)
         return;
-    h->countdown = CLOCK_INTERVAL;
+    uint64_t last = h->now;
     service_devices(h);
+    if (h->now - last < LOOK_NS)
+        h->interval = SDL_min(h->interval + CLOCK_INTERVAL, MOST_INTERVALS * CLOCK_INTERVAL);
+    else if (h->now - last > 3 * LOOK_NS)
+        h->interval = SDL_max(h->interval / 2, CLOCK_INTERVAL);
+    h->countdown = h->interval;
     /* Stopping costs several microseconds, so only do it for a reason. */
     uint32_t flags;
     uc_reg_read(uc, UC_X86_REG_EFLAGS, &flags);
@@ -670,6 +680,7 @@ static bool host_state(Host *h, State *s, uint32_t *eip)
     STATE_IO(s, h->dac_write);
     STATE_IO(s, h->dac_read);
     if (s->loading) {
+        svga_patch(&h->machine);
         scene_reload(&h->capture);
         h->last_flip = h->now;
         /* A paused game draws nothing, so its 3D view would be missing. */
@@ -1597,7 +1608,8 @@ int main(int argc, char **argv)
 #endif
     add_game_hooks(h);
     add_watches(h, getenv("PAPYRUS_WATCH"));
-    h->countdown = CLOCK_INTERVAL;
+    svga_patch(&h->machine);
+    h->countdown = h->interval = CLOCK_INTERVAL;
     h->pit_control = 0x36;
     h->entry = image.entry;
     apply_settings(w);

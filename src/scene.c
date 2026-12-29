@@ -32,6 +32,9 @@ enum {
 struct TextureSlot {
     uint32_t address, frame;
     int texture;
+    uint64_t source;  /* Hash of what the texture was made of, */
+    uint32_t checked; /* the frame when that was the case, */
+    bool changes;     /* and whether it was another one before. */
 };
 
 /* Each routine draws one primitive described at ESI and returns. */
@@ -232,6 +235,39 @@ static uint64_t hash_bytes(const uint8_t *data, size_t size, uint64_t hash)
     return hash;
 }
 
+/* That of a picture, or one that this frame does not use yet. */
+static struct TextureSlot *find_slot(SceneCapture *c, uint32_t key)
+{
+    uint32_t at = key * 2654435761u >> 20;
+    struct TextureSlot *unused = NULL, *slot = NULL;
+    for (uint32_t i = 0; i < 16; ++i) {
+        slot = &c->slots[(at + i) % SLOT_COUNT];
+        if (slot->address == key)
+            return slot;
+        if (!unused && slot->frame != c->frame)
+            unused = slot;
+    }
+    return unused ? unused : slot;
+}
+
+/* Whether the texture is still right without a look at the picture. Reading
+   all of them in each frame takes long, and few ever change. */
+static bool is_recent(const SceneCapture *c, const struct TextureSlot *slot, uint32_t key)
+{
+    return slot->address == key && slot->texture >= 0 && slot->source && !slot->changes &&
+           slot->checked > c->files_frame && c->frame - slot->checked < 8 + (key >> 5 & 7);
+}
+
+/* Whether the texture was made of the same. */
+static bool is_same(const SceneCapture *c, struct TextureSlot *slot, uint32_t key, uint64_t source)
+{
+    bool same = slot->address == key, equal = same && slot->source == source && slot->texture >= 0;
+    slot->changes = same && (slot->changes || (!equal && slot->checked > c->files_frame));
+    slot->source = source;
+    slot->checked = c->frame;
+    return equal;
+}
+
 /* Takes ownership of the pixels. */
 static int store_texture(SceneCapture *c, int width, int height, bool transparent, bool repeat_u,
                          bool repeat_v, uint8_t *pixels)
@@ -262,7 +298,7 @@ static bool readable(uint32_t address, uint64_t size)
 /* The first level of a mip map: runtime threshold, stride, height, number
    of levels, average color, then two masks and a pointer per level. The
    game wraps u by its mask, but not v. */
-static int load_mip(SceneCapture *c, uint32_t address, bool repeat)
+static int load_mip(SceneCapture *c, uint32_t address, bool repeat, struct TextureSlot *slot)
 {
     const Machine *m = c->machine;
     if (!readable(address, 32))
@@ -272,6 +308,9 @@ static int load_mip(SceneCapture *c, uint32_t address, bool repeat)
     if (!width || !height || width > 1024 || height > 4096 ||
         !readable(pixels, (uint64_t)width * height))
         return -1;
+    if (slot && is_same(c, slot, address << 1 | repeat,
+                        hash_bytes(m->memory + pixels, (size_t)width * height, (uint64_t)width << 32 | height)))
+        return slot->texture;
     uint8_t *copy = SDL_malloc((size_t)width * height);
     if (!copy)
         return -1;
@@ -311,18 +350,20 @@ static int find_texture(SceneCapture *c, uint32_t address, bool sprite, bool col
     uint32_t key = address << 1 | repeat;
     struct TextureSlot *slot = NULL;
     if (!colored) {
-        uint32_t at = key * 2654435761u >> 20;
-        for (int i = 0; i < 16; ++i) {
-            slot = &c->slots[(at + (uint32_t)i) % SLOT_COUNT];
-            if (slot->address == key && slot->frame == c->frame)
-                return slot->texture;
-            if (slot->frame != c->frame)
-                break;
+        slot = find_slot(c, key);
+        if (slot->address == key && (slot->frame == c->frame || (!sprite && is_recent(c, slot, key)))) {
+            slot->frame = c->frame;
+            return slot->texture;
         }
     }
-    int texture = sprite ? load_sprite(c, address, colored) : load_mip(c, address, repeat);
-    if (slot)
-        *slot = (struct TextureSlot){ key, c->frame, texture };
+    int texture = sprite ? load_sprite(c, address, colored) : load_mip(c, address, repeat, slot);
+    if (slot) {
+        slot->address = key;
+        slot->frame = c->frame;
+        slot->texture = texture;
+        if (sprite)
+            slot->source = 0;
+    }
     return texture;
 }
 
@@ -823,14 +864,21 @@ static int find_canvas_texture(SceneCapture *c, uint32_t picture, bool repeat)
     if (width > 1024 || height > 1024 || stride > 4096 || !readable(remap, 256) ||
         !readable(pixels, (uint64_t)stride * height))
         return -1;
-    uint32_t address = (picture + remap * 31) << 1 | repeat, at = address * 2654435761u >> 20;
-    struct TextureSlot *slot = NULL;
-    for (int i = 0; i < 16; ++i) {
-        slot = &c->slots[(at + (uint32_t)i) % SLOT_COUNT];
-        if (slot->address == address && slot->frame == c->frame)
-            return slot->texture;
-        if (slot->frame != c->frame)
-            break;
+    uint32_t address = (picture + remap * 31) << 1 | repeat;
+    struct TextureSlot *slot = find_slot(c, address);
+    if (slot->address == address && (slot->frame == c->frame || is_recent(c, slot, address))) {
+        slot->frame = c->frame;
+        return slot->texture;
+    }
+    /* Nearly all are the same as in the last frame. */
+    uint64_t source = hash_bytes(m->memory + remap, remap ? 256 : 0, (uint64_t)width << 32 | height << 2 | (kind & 3));
+    if (stride == width)
+        source = hash_bytes(m->memory + pixels, (size_t)width * height, source);
+    for (uint32_t y = 0; y < height && stride != width; ++y)
+        source = hash_bytes(m->memory + pixels + y * stride, width, source);
+    if (is_same(c, slot, address, source)) {
+        slot->frame = c->frame;
+        return slot->texture;
     }
     uint8_t *copy = SDL_malloc((size_t)width * height);
     if (!copy)
@@ -843,7 +891,9 @@ static int find_canvas_texture(SceneCapture *c, uint32_t picture, bool repeat)
             else
                 copy[y * width + x] = remap ? m->memory[remap + color] : color;
         }
-    *slot = (struct TextureSlot){ address, c->frame, store_texture(c, (int)width, (int)height, kind & 1, repeat, repeat, copy) };
+    slot->address = address;
+    slot->frame = c->frame;
+    slot->texture = store_texture(c, (int)width, (int)height, kind & 1, repeat, repeat, copy);
     return slot->texture;
 }
 
@@ -1231,6 +1281,7 @@ void scene_enable(SceneCapture *c, bool enable)
 void scene_files_read(SceneCapture *c)
 {
     c->mesh_known = false;
+    c->files_frame = c->frame;
 }
 
 void scene_reload(SceneCapture *c)
@@ -1245,7 +1296,7 @@ void scene_reload(SceneCapture *c)
     c->segment_open = false;
     c->record_count = 0;
     c->wheel = false;
-    c->mesh_known = false;
+    scene_files_read(c);
     c->piece = c->spot = 0;
     ++c->frame;
     if (wanted != c->active)

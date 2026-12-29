@@ -385,7 +385,8 @@ list. The routines at its end are what the host replaces:
 | 913ECh, 91618h | Push the matrix of a camera and of an object. ESI is the object if the call comes from 701DDh |
 | 91A28h | Transforms a vertex |
 | 83E1Ch | Set the view |
-| 9BA20h | Copies the back buffer to the screen |
+| 9BA20h | Copies the back buffer to the screen. The host replaces its loop at 9BA61h |
+| 9ABCAh | Copies a picture without its color 0. The host replaces its loop at 9AC4Bh |
 | 99A9Ch | Moves the cursor by the motion of the mouse |
 
 - A renderer starts with a pointer to its canvas. A canvas has its kind (a
@@ -406,6 +407,10 @@ list. The routines at its end are what the host replaces:
   list at `[FB580h]` and have their seven parts in the same order.
 - For each car the game goes back and forth between the view and the mirrors,
   which are other canvases with a camera that looks back.
+- 75B3Ch waits for the next tick at 75B4Ah, so there are at most 30 frames in
+  a second.
+- The host reads each texture again only every 8 to 15 frames, unless it has
+  changed before or the game has read a file since.
 - Its pictures use color 3, so the host marks 3D with color 213.
 - The program asks for VESA information (4F00h) and wants a real-mode
   address. It finds files with functions of real-mode DOS (INT 21h, AH=2Fh,

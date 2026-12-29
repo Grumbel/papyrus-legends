@@ -36,6 +36,8 @@ typedef struct {
     unsigned pictures;
     uint64_t cockpit_time; /* Of the scene that the cockpit was prepared for. */
     bool cockpit_small;
+    uint64_t text_time; /* The same for the text. */
+    bool has_text;
 } Display;
 
 /* Without OpenGL the program still runs. Fails if VR was asked for and is

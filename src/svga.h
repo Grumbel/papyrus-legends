@@ -21,6 +21,11 @@ typedef struct {
 void svga_interrupt(Svga *s, Machine *m, Registers *r);
 /* A standard mode replaces the VESA mode. */
 void svga_leave(Svga *s);
+/* Makes loops of the game that copy pixels faster. Call it again after the
+   guest's memory was replaced. */
+void svga_patch(Machine *m);
+/* The port of these. Returns false for all others. */
+bool svga_port(Machine *m, unsigned port);
 /* The picture. It stays valid until the guest continues. */
 const uint8_t *svga_screen(Svga *s, const Machine *m);
 void svga_state(Svga *s, State *state);
