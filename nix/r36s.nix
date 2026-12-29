@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 # The R36S handheld (RK3326, 640x480) running ArkOS, whose userland is
 # Ubuntu 19.10 (eoan): glibc 2.30. A binary built against nixpkgs' glibc
@@ -216,6 +217,7 @@ let
         find $out -type l >&2
         exit 1
       fi
+      cp ${source}/LICENSES/GPL-3.0-or-later.txt $out/papyrus-legends/COPYING.txt
       cp -r ${notices} $out/papyrus-legends/licenses
       mkdir $out/papyrus-legends/games
       cp ${source}/mk/r36s/games.txt $out/papyrus-legends/games/README.txt

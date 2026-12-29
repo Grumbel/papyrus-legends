@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
 #
 # cpu.sh [ROUNDS]: compares the interpreter with Unicorn on random
 # instructions. Run it in `nix develop`.

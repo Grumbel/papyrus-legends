@@ -1,4 +1,5 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 
 /* Runs random instructions and prints the state after each one. cpu.sh
    compiles this for Unicorn and for the interpreter and compares the two. */

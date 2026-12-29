@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 # The licenses of what the downloads contain, as a folder.
 

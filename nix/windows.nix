@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 # 64-bit Windows, cross-compiled with MinGW. SDL3 and Unicorn are nixpkgs'
 # own, SDL3 with desktop OpenGL turned back on. Every DLL that the program
@@ -119,6 +120,7 @@ let
       done < <("$objdump" -p "$file" | awk '/DLL Name/{print $3}')
     }
     copy_imports $out/papyrus-legends.exe
+    cp ${source}/LICENSES/GPL-3.0-or-later.txt $out/COPYING.txt
     cp -r ${notices} $out/licenses
     cat > $out/README.txt <<EOF
     Papyrus Legends ${version}
@@ -140,6 +142,7 @@ let
     Windows 10 (1903) or newer, and OpenGL 3.3.
 
     Source: https://github.com/papyrus-legends/papyrus-legends
+    Papyrus Legends is licensed under GPL-3.0-or-later, see COPYING.txt.
     The licenses of the libraries are in the folder licenses.
     EOF
     sed -i 's/^    //; s/$/\r/' $out/README.txt

@@ -1,4 +1,5 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 
 /* An interpreter for 32-bit protected-mode programs in ring 0, for hosts
    without Unicorn. It has no paging, no privileges and no checks of segment

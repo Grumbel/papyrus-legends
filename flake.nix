@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
 {
   description = "Papyrus Legends: IndyCar Racing and NASCAR Racing with SDL3 and OpenGL";
 
@@ -21,7 +22,7 @@
           # website or the documentation builds none of them again.
           source = pkgs.lib.fileset.toSource {
             root = ./.;
-            fileset = pkgs.lib.fileset.unions [ ./CMakeLists.txt ./VERSION ./src ./mk ];
+            fileset = pkgs.lib.fileset.unions [ ./CMakeLists.txt ./VERSION ./LICENSES ./src ./mk ];
           };
           nuked-opl3 = pkgs.fetchFromGitHub {
             owner = "nukeykt";
@@ -59,7 +60,10 @@
             postFixup = ''
               patchelf --add-rpath ${runtimeLibraries} "$out/bin/papyrus-legends"
             '';
-            meta.mainProgram = "papyrus-legends";
+            meta = {
+              mainProgram = "papyrus-legends";
+              license = pkgs.lib.licenses.gpl3Plus;
+            };
           };
           dosbox = pkgs.writeShellApplication {
             name = "papyrus-legends-dosbox";

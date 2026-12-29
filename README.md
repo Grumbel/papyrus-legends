@@ -167,3 +167,8 @@ random instruction at a time. `-DPAPYRUS_INTERPRETER=ON` and
 `PAPYRUS_TRACE=1` logs DOS calls. `PAPYRUS_WATCH=ADDRESS,...` logs when
 instructions at the given image addresses run and when memory there is
 written.
+
+## License
+
+GPL-3.0-or-later, see [LICENSES](LICENSES/GPL-3.0-or-later.txt). The games
+are not part of this project and belong to their owners.

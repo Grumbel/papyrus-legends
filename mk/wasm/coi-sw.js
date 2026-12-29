@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
+// SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The emulator's thread needs SharedArrayBuffer, which browsers only give to
 // pages that are served with COOP and COEP headers. GitHub Pages cannot send

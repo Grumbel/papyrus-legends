@@ -1,4 +1,5 @@
 <!-- SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
 # Papyrus Legends for the R36S (ArkOS) and other PortMaster handhelds
 
@@ -41,4 +42,5 @@ keyboard works. Save states can skip it afterwards.
 
 Saves and settings stay in `papyrus-legends/conf/`.
 
+Licensed under GPL-3.0-or-later.
 Source: https://github.com/papyrus-legends/papyrus-legends
