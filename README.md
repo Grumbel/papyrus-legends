@@ -5,7 +5,7 @@ Papyrus: IndyCar Racing (1993), NASCAR Racing (1994), IndyCar Racing II
 (1995) and NASCAR Racing 2 (1996). It runs on Linux, Windows, the R36S
 handheld and in web browsers; <https://papyrus-legends.github.io> has
 downloads and the browser edition.
-Unicorn runs the original 32-bit code while the host provides the DOS,
+An x86 interpreter runs the original 32-bit code while the host provides the DOS,
 DPMI, VGA, VESA, keyboard, mouse, joystick, timer, Sound Blaster and OPL
 services it needs.
 
@@ -106,16 +106,14 @@ See [Controls](docs/CONTROLS.md) and the
 | `site` | The website with all of these. `nix run .#site-serve` serves it. |
 
 They need an x86_64 Linux to build on. `nix flake check` builds everything.
-The R36S and browsers draw with OpenGL ES 3.0 and have no VR. Unicorn does
-not run in browsers, so that build has an interpreter for the processor
-(`src/interpreter.c`), which is slower.
+The R36S and browsers draw with OpenGL ES 3.0 and have no VR.
 
 On Windows the settings are in `%APPDATA%\papyrus-legends`, and all other
 files in `%LOCALAPPDATA%\papyrus-legends`. The browser edition keeps the
 games and all files in the browser's storage for the site.
 
 `CMakeLists.txt` lists the options for builds without Nix, which need
-SDL3, Unicorn, zlib, the OpenXR loader and the sources of
+SDL3, zlib, the OpenXR loader and the sources of
 [Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3).
 
 ## Website
@@ -160,13 +158,16 @@ SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy nix run . -- --script /tmp/test.
 the left eye. `PAPYRUS_VR_LOOK=YAW,PITCH,RIGHT,UP,BACK` moves that headset, in
 degrees and metres.
 
-`nix develop -c tests/cpu.sh` compares the interpreter with Unicorn, one
-random instruction at a time. `-DPAPYRUS_INTERPRETER=ON` and
-`-DPAPYRUS_GLES=ON` build what the browsers use for Linux.
+`nix develop -c tests/cpu.sh` compares the interpreter with
+[Unicorn](https://www.unicorn-engine.org), one random instruction at a time.
+`-DPAPYRUS_INTERPRETER=OFF` builds the program with Unicorn, to find out
+whether the interpreter is to blame for something. Do not pass on such a
+program: parts of Unicorn are GPL-2.0-only, which does not fit the license of
+this one. `-DPAPYRUS_GLES=ON` uses OpenGL ES as in browsers.
 
 `PAPYRUS_TRACE=1` logs DOS calls. `PAPYRUS_WATCH=ADDRESS,...` logs when
-instructions at the given image addresses run and when memory there is
-written.
+instructions at the given image addresses run and, only with Unicorn, when
+memory there is written.
 
 ## License
 

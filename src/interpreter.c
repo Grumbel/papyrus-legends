@@ -10,13 +10,13 @@
 #define _GNU_SOURCE
 
 #include "cpu.h"
+#include "platform.h"
 
 #include <math.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 enum { EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI };
 enum { ES, CS, SS, DS, FS, GS };
@@ -934,13 +934,6 @@ static void identify(Cpu *c)
         c->r[EAX] = 0x543; /* A Pentium with FPU and time stamp counter. */
         c->r[EDX] = 0x11;
     }
-}
-
-static uint64_t time_stamp(void)
-{
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    return (uint64_t)now.tv_sec * 1000000000 + (uint64_t)now.tv_nsec;
 }
 
 COLD void run_code_hooks(Cpu *c, uint32_t address)
@@ -1896,7 +1889,7 @@ far_jump:
             break;
         BOTH(X(0x22)): ++pc; break;
         BOTH(X(0x31)): {
-            uint64_t now = time_stamp();
+            uint64_t now = platform_clock();
             R(EAX) = (uint32_t)now;
             R(EDX) = (uint32_t)(now >> 32);
             break;

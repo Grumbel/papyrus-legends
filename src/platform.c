@@ -14,6 +14,16 @@
 
 #ifdef _WIN32
 
+uint64_t platform_clock(void)
+{
+    LARGE_INTEGER count, second;
+    QueryPerformanceCounter(&count);
+    QueryPerformanceFrequency(&second);
+    uint64_t whole = (uint64_t)(count.QuadPart / second.QuadPart);
+    uint64_t rest = (uint64_t)(count.QuadPart % second.QuadPart);
+    return whole * 1000000000 + rest * 1000000000 / (uint64_t)second.QuadPart;
+}
+
 void *platform_allocate(size_t size)
 {
     return VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -68,6 +78,15 @@ struct tm *localtime_r(const time_t *when, struct tm *out)
 }
 
 #else
+
+#include <time.h>
+
+uint64_t platform_clock(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000000000 + (uint64_t)now.tv_nsec;
+}
 
 #ifdef __EMSCRIPTEN__
 

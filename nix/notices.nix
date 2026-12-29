@@ -10,7 +10,6 @@ let
   parts = [
     { name = "Nuked-OPL3"; url = "https://github.com/nukeykt/Nuked-OPL3"; src = nuked-opl3; files = [ "LICENSE" ]; }
     { name = "SDL3"; url = "https://libsdl.org"; src = pkgs.sdl3.src; files = [ "LICENSE.txt" ]; }
-    { name = "Unicorn"; url = "https://github.com/unicorn-engine/unicorn"; src = pkgs.unicorn.src; files = [ "COPYING" "COPYING.LGPL2" "COPYING_GLIB" ]; }
     { name = "zlib"; url = "https://zlib.net"; src = pkgs.srcOnly pkgs.zlib; files = [ "LICENSE" ]; }
     { name = "OpenXR loader"; url = "https://github.com/KhronosGroup/OpenXR-SDK-Source"; src = pkgs.openxr-loader.src; files = [ "LICENSE" "COPYING.adoc" ]; }
   ];

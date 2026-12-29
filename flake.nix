@@ -54,7 +54,7 @@
             src = source;
             strictDeps = true;
             nativeBuildInputs = [ pkgs.cmake pkgs.pkg-config ];
-            buildInputs = [ pkgs.sdl3 pkgs.unicorn pkgs.openxr-loader pkgs.zlib ];
+            buildInputs = [ pkgs.sdl3 pkgs.openxr-loader pkgs.zlib ];
             cmakeFlags = [ "-DPROJECT_VERSION_FULL=${version}" "-DNUKED_OPL3_DIR=${nuked-opl3}" ];
             # SteamVR needs these libraries. vr.c loads them from the RUNPATH.
             postFixup = ''
@@ -99,7 +99,6 @@
             sdl3-wasm = wasm.sdl3Wasm;
             arkos-sysroot = r36s.sysroot;
             sdl3-r36s = r36s.sdl3;
-            unicorn-r36s = r36s.unicorn;
           };
           apps = site.apps // {
             papyrus-legends-wasm = wasm.serveApp;
@@ -113,7 +112,8 @@
             shellHook = ''
               export LD_LIBRARY_PATH=${runtimeLibraries}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
             '';
-            packages = [ (pkgs.python3.withPackages (p: [ p.capstone p.numpy p.pillow p.unicorn ])) ];
+            # Unicorn is for tests/cpu.sh and -DPAPYRUS_INTERPRETER=OFF.
+            packages = [ pkgs.unicorn (pkgs.python3.withPackages (p: [ p.capstone p.numpy p.pillow p.unicorn ])) ];
           };
         });
       output = name: nixpkgs.lib.mapAttrs (_: outputs: outputs.${name}) perSystem;

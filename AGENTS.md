@@ -1,8 +1,8 @@
 # AGENTS.md
 
 Papyrus Legends is an SDL3 host that runs the DOS versions of IndyCar
-Racing, IndyCar Racing II, NASCAR Racing and NASCAR Racing 2 through
-Unicorn, on Linux, Windows, the R36S and in browsers. README.md describes its use, and
+Racing, IndyCar Racing II, NASCAR Racing and NASCAR Racing 2 with
+an x86 interpreter, on Linux, Windows, the R36S and in browsers. README.md describes its use, and
 docs/REVERSE_ENGINEERING.md the original executables.
 
 - The game data is `../IndyCar-Racing_DOS_EN_eXoDOS-Release.zip`. Unpack
@@ -27,8 +27,9 @@ docs/REVERSE_ENGINEERING.md the original executables.
 - `main.c`: options, the emulation loop, interrupt controller, timer,
   VGA ports and scripts. The emulator has its own thread; the main thread
   owns the window and OpenGL.
-- `cpu.h`: Unicorn, or the same functions of `interpreter.c`, an x86
-  interpreter for WebAssembly.
+- `cpu.h`: the functions of `interpreter.c`, the x86 interpreter. They are
+  those of Unicorn, which `-DPAPYRUS_INTERPRETER=OFF` uses instead for
+  comparison. Never ship that: it is GPL-2.0-only in parts.
 - `platform.c`: what Windows and WebAssembly lack.
 - `gl.c`: loads OpenGL 3.3 or OpenGL ES 3.0.
 - `picker.c`: finds and offers games when started without one.

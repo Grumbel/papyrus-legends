@@ -5,8 +5,8 @@
 # Ubuntu 19.10 (eoan): glibc 2.30. A binary built against nixpkgs' glibc
 # does not run there, so this builds against a sysroot made of eoan's arm64
 # packages. The compiler is nixpkgs' aarch64 cross GCC; every header and
-# library comes from the sysroot. SDL3 and Unicorn are built against that
-# sysroot. SDL3 is shipped in the port, Unicorn is linked into the program.
+# library comes from the sysroot. SDL3 is built against that sysroot too, and
+# shipped in the port.
 #
 # The program needs OpenGL ES 3.0, which the Mali-G31 has.
 #
@@ -160,19 +160,6 @@ let
     dontFixup = true;
   };
 
-  # The CPU, for x86 programs only.
-  unicorn = pkgs.stdenv.mkDerivation {
-    pname = "unicorn-r36s";
-    inherit (pkgs.unicorn) version src;
-    nativeBuildInputs = [ pkgs.cmake pkgs.pkg-config ];
-    cmakeFlags = crossFlags ++ [
-      "-DBUILD_SHARED_LIBS=OFF"
-      "-DUNICORN_ARCH=x86"
-      "-DUNICORN_BUILD_TESTS=OFF"
-    ];
-    dontFixup = true;
-  };
-
   r36s = pkgs.stdenv.mkDerivation {
     pname = "papyrus-legends-r36s";
     inherit version;
@@ -186,8 +173,6 @@ let
       "-DSDL3_INCLUDE_DIRS=${sdl3}/include"
       "-DSDL3_LIBRARIES=${sdl3}/lib/libSDL3.so"
       "-DZLIB_LIBRARIES=${sysroot}/usr/lib/${multiarch}/libz.so"
-      "-DUNICORN_INCLUDE_DIRS=${unicorn}/include"
-      "-DUNICORN_LIBRARIES=${unicorn}/lib/libunicorn.a;-lpthread"
     ];
     # A device binary: no nix store RPATH, interpreter or shebangs.
     dontPatchELF = true;
@@ -234,5 +219,5 @@ let
   '';
 
 in {
-  inherit sysroot sdl3 unicorn r36s portmaster portmasterZip;
+  inherit sysroot sdl3 r36s portmaster portmasterZip;
 }

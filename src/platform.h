@@ -9,10 +9,14 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /* Zeroed pages, or NULL. */
 void *platform_allocate(size_t size);
 void platform_free(void *memory, size_t size);
+
+/* Nanoseconds that never go back. */
+uint64_t platform_clock(void);
 
 /* The base for the user's files, which the caller frees, or NULL after a
    message: $variable or $HOME/fallback, and on Windows the folder of

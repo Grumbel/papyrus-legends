@@ -246,7 +246,7 @@ hook on the instruction at 12918h, which makes Unicorn store the flags.
 Leaving `uc_emu_start` costs about 10 µs, so the host stops the CPU only
 to deliver an interrupt.
 
-The browser build has an interpreter instead (`src/interpreter.c`). It has the
+The program's own interpreter (`src/interpreter.c`) is the default. It has the
 subset of Unicorn's functions that this program uses, keeps the FPU's numbers
 in 64 instead of 80 bits, and calls block hooks every 128 blocks only.
 

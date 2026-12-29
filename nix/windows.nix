@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# 64-bit Windows, cross-compiled with MinGW. SDL3 and Unicorn are nixpkgs'
-# own, SDL3 with desktop OpenGL turned back on. Every DLL that the program
+# 64-bit Windows, cross-compiled with MinGW. SDL3 is nixpkgs' own,
+# with desktop OpenGL turned back on. Every DLL that the program
 # imports is copied from the build's own outputs, except those of Windows.
 #
 #   nix build .#papyrus-legends-win64       the folder
@@ -55,20 +55,12 @@ let
     ];
   };
 
-  # QEMU's code asks for POSIX threads, which nixpkgs does not pass.
-  unicorn = crossPkgs.unicorn.overrideAttrs (old: {
-    buildInputs = (old.buildInputs or [ ]) ++ [ crossPkgs.windows.pthreads ];
-    cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-DUNICORN_ARCH=x86" "-DUNICORN_BUILD_TESTS=OFF" ];
-    doCheck = false;
-    meta = old.meta // { platforms = lib.platforms.all; }; # Upstream supports Windows.
-  });
-
   game = crossPkgs.stdenv.mkDerivation {
     pname = "papyrus-legends-win64-build";
     inherit version;
     src = source;
-    nativeBuildInputs = [ pkgs.cmake crossPkgs.buildPackages.pkg-config ];
-    buildInputs = [ sdl3 crossPkgs.zlib crossPkgs.windows.mcfgthreads openxrLoader unicorn ];
+    nativeBuildInputs = [ pkgs.cmake ];
+    buildInputs = [ sdl3 crossPkgs.zlib crossPkgs.windows.mcfgthreads openxrLoader ];
     cmakeFlags = [
       "-DCMAKE_BUILD_TYPE=Release"
       "-DPROJECT_VERSION_FULL=${version}"
@@ -84,7 +76,7 @@ let
     cp ${game}/bin/papyrus-legends.exe $out/
     objdump=${cc}/bin/${cc.targetPrefix}objdump
     # SDL3.dll is in sdl3's "out" output; the default output is "lib".
-    roots="${sdl3.out} ${sdl3.dev} ${crossPkgs.zlib} ${unicorn} ${crossPkgs.windows.mcfgthreads} ${crossPkgs.windows.pthreads} ${openxrLoader} ${cc.cc.lib} ${cc.cc}"
+    roots="${sdl3.out} ${sdl3.dev} ${crossPkgs.zlib} ${crossPkgs.windows.mcfgthreads} ${openxrLoader} ${cc.cc.lib} ${cc.cc}"
     system_dll() {
       local n
       n=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
