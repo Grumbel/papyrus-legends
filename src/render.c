@@ -40,6 +40,15 @@ struct RenderView {
     Transform game_view; /* As the game sees it, to choose the detail. */
 };
 
+/* How a view shows an object. */
+struct RenderObject {
+    unsigned view;          /* Which one this is for. */
+    bool hidden;
+    const Transform *base;  /* The game's zoom. */
+    Transform eye;
+    float rows[3][4];
+};
+
 static const char vertex_source[] =
     "#version 330 core\n"
     "layout(location = 0) in vec3 position;\n"
@@ -77,6 +86,24 @@ static const char mesh_source[] =
     "    vec4 flat_color = texelFetch(palette, ivec2(int(kind.r * 255.0 + 0.5), 0), 0);\n"
     "    shade = vec4(kind.a > 0.5 ? vec3(1.0) : flat_color.rgb, kind.a);\n"
     "    gl_Position = vec4(at.xy * area.xy + at.z * area.zw, 0.0, at.z);\n"
+    "}\n";
+
+static const char solid_source[] =
+    "#version 330 core\n"
+    "layout(location = 0) in vec3 position;\n"
+    "layout(location = 1) in vec4 tint;\n"
+    "out vec2 uv;\n"
+    "out vec4 shade;\n"
+    "uniform float near;\n"
+    "uniform float light;\n"
+    "uniform vec4 area;\n"
+    "uniform vec4 rows[3];\n"
+    "void main() {\n"
+    "    uv = vec2(0.0);\n"
+    "    shade = vec4(tint.rgb * light, 0.0);\n"
+    "    vec4 p = vec4(position, 1.0);\n"
+    "    vec3 at = vec3(dot(rows[0], p), dot(rows[1], p), dot(rows[2], p));\n"
+    "    gl_Position = vec4(at.xy * area.xy + at.z * area.zw, at.z - 2.0 * near, at.z);\n"
     "}\n";
 
 static const char fragment_source[] =
@@ -119,6 +146,27 @@ static bool open_mesh(Renderer *r)
     return true;
 }
 
+static bool open_solid(Renderer *r)
+{
+    r->solid.program = video_program(solid_source, fragment_source);
+    if (!r->solid.program)
+        return false;
+    r->solid.near_location = glGetUniformLocation(r->solid.program, "near");
+    r->solid.light_location = glGetUniformLocation(r->solid.program, "light");
+    r->solid.area_location = glGetUniformLocation(r->solid.program, "area");
+    r->solid.rows_location = glGetUniformLocation(r->solid.program, "rows");
+    glGenVertexArrays(1, &r->solid.vertex_array);
+    glBindVertexArray(r->solid.vertex_array);
+    glGenBuffers(1, &r->solid.vertex_buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, r->solid.vertex_buffer);
+    GLsizei stride = sizeof(CockpitVertex);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(CockpitVertex, position));
+    glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, (void *)offsetof(CockpitVertex, color));
+    glEnableVertexAttribArray(0);
+    glEnableVertexAttribArray(1);
+    return true;
+}
+
 bool render_open(Renderer *r)
 {
     r->program = video_program(vertex_source, fragment_source);
@@ -143,7 +191,7 @@ bool render_open(Renderer *r)
     const uint32_t white = 0xffffffff;
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &white);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    return open_mesh(r);
+    return open_mesh(r) && open_solid(r);
 }
 
 void render_area(Renderer *r, const float area[4])
@@ -159,6 +207,8 @@ void render_close(Renderer *r)
     SDL_free(r->matches);
     SDL_free(r->vertices);
     SDL_free(r->batches);
+    SDL_free(r->radii);
+    SDL_free(r->objects);
     SDL_free(r->mesh.indices);
     SDL_free(r->mesh.views);
     SDL_free(r->mesh.spots);
@@ -312,9 +362,17 @@ static bool view_was_cut(const Scene *previous, const Scene *current, const Tran
     return false;
 }
 
+static void find_radii(Renderer *r, const Scene *scene);
+
 void render_pose(Renderer *r, const Scene *previous, const Scene *current, uint64_t time)
 {
     int count = current->matrix_count;
+    /* There are several pictures of each scene. */
+    if (current != r->scene || current->time != r->scene_time || count != r->scene_matrices)
+        find_radii(r, current);
+    r->scene = current;
+    r->scene_time = current->time;
+    r->scene_matrices = count;
     r->cameras = reserve(r->cameras, count, &r->camera_space, sizeof *r->cameras);
     r->bases = reserve(r->bases, count, &r->base_space, sizeof *r->bases);
     r->matches = reserve(r->matches, count, &r->match_space, sizeof *r->matches);
@@ -464,25 +522,105 @@ static bool is_backdrop(const Transform *camera)
     return p[0] * p[0] + p[1] * p[1] + p[2] * p[2] < BACKDROP_CAMERA * BACKDROP_CAMERA;
 }
 
+static void dot_row(const Transform *t, int row, double sign, float out[4])
+{
+    for (int i = 0; i < 3; ++i)
+        out[i] = (float)(sign * t->rotation[3 * row + i]);
+    out[3] = (float)(sign * t->position[row]);
+}
+
+/* Planes that give the distance to the sides of the view and to the camera,
+   from ahead and from the inside. */
+static void get_sides(const Renderer *r, float rows[3][4], double sides[5][4])
+{
+    for (int k = 0; k < 5; ++k) {
+        double *side = sides[k], length = 0;
+        int axis = k / 2;
+        for (int i = 0; i < 4; ++i) {
+            double depth = rows[2][i];
+            side[i] = depth;
+            if (k < 4) {
+                double place = rows[axis][i] * r->area[axis] + depth * r->area[2 + axis];
+                side[i] = k & 1 ? depth - place : depth + place;
+            }
+        }
+        for (int i = 0; i < 3; ++i)
+            length += side[i] * side[i];
+        length = sqrt(length);
+        for (int i = 0; i < 4 && length > 0; ++i)
+            side[i] /= length;
+    }
+}
+
+static void get_rows(const Transform *view, float rows[3][4])
+{
+    dot_row(view, 1, -1, rows[0]);
+    dot_row(view, 2, 1, rows[1]);
+    dot_row(view, 0, 1, rows[2]);
+}
+
+
+/* How the view shows what has this matrix. The zoom of the view is the eye
+   if it is NULL. Most items have the matrix of the one before. */
+static const struct RenderObject *get_object(Renderer *r, const Scene *scene, int matrix, const Transform *eye)
+{
+    struct RenderObject *o = &r->objects[matrix];
+    if (o->view == r->view)
+        return o;
+    int root = matrix;
+    while (scene->matrices[root].parent >= 0)
+        root = scene->matrices[root].parent;
+    o->view = r->view;
+    o->base = &r->bases[root];
+    o->eye = eye ? *eye : *o->base;
+    if (eye && is_backdrop(&r->cameras[root]))
+        SDL_zeroa(o->eye.position);
+    Transform view = transform_multiply(&o->eye, &r->cameras[matrix]);
+    get_rows(&view, o->rows);
+    double sides[5][4];
+    get_sides(r, o->rows, sides);
+    o->hidden = false;
+    for (int k = 0; k < 5; ++k)
+        o->hidden |= sides[k][3] < -r->radii[matrix];
+    return o;
+}
+
+/* The largest distance of a vertex from the origin of its matrix. */
+static void find_radii(Renderer *r, const Scene *scene)
+{
+    r->radii = reserve(r->radii, scene->matrix_count, &r->radius_space, sizeof *r->radii);
+    r->objects = reserve(r->objects, scene->matrix_count, &r->object_space, sizeof *r->objects);
+    memset(r->objects, 0, (size_t)scene->matrix_count * sizeof *r->objects);
+    for (int i = 0; i < scene->matrix_count; ++i)
+        r->radii[i] = 0;
+    for (int i = 0; i < scene->item_count + scene->car_item_count; ++i) {
+        const SceneItem *item = i < scene->item_count ? &scene->items[i] : &scene->car_items[i - scene->item_count];
+        float largest = 0;
+        if (item->piece)
+            continue;
+        /* The size of these depends on the view, and lines are as wide as a pixel. */
+        if (item->sprite || item->count <= 2)
+            r->radii[item->matrix] = INFINITY;
+        for (int k = item->first; k < item->first + item->count; ++k) {
+            const SceneVertex *v = &scene->vertices[k];
+            largest = SDL_max(largest, v->x * v->x + v->y * v->y + v->z * v->z);
+        }
+        if (largest > r->radii[item->matrix] * r->radii[item->matrix])
+            r->radii[item->matrix] = SDL_sqrtf(largest) * 1.001f;
+    }
+}
+
 static void add_item(Renderer *r, const SceneCapture *c, const Scene *scene,
                      const SceneSegment *segment, const SceneItem *item, const Transform *eye)
 {
     const SceneVertex *in = &scene->vertices[item->first];
-    const Transform *camera = &r->cameras[item->matrix];
-    int root = item->matrix;
-    while (scene->matrices[root].parent >= 0)
-        root = scene->matrices[root].parent;
-    const Transform *base = &r->bases[root];
-    Transform far_eye;
-    if (!eye) {
-        eye = base;
-    } else if (is_backdrop(&r->cameras[root])) {
-        far_eye = *eye;
-        SDL_zeroa(far_eye.position);
-        eye = &far_eye;
-    }
+    const struct RenderObject *object = get_object(r, scene, item->matrix, eye);
+    if (object->hidden)
+        return;
 
     if (item->sprite) {
+        const Transform *camera = &r->cameras[item->matrix], *base = object->base;
+        eye = &object->eye;
         if (item->count < 2 || item->texture < 0)
             return;
         double at[3];
@@ -505,12 +643,22 @@ static void add_item(Renderer *r, const SceneCapture *c, const Scene *scene,
     }
 
     struct RenderVertex out[64];
-    const Transform view = transform_multiply(eye, camera);
     const Texture *texture = item->texture >= 0 ? c->textures[item->texture] : NULL;
     if (item->count < 2 || item->count > (int)SDL_arraysize(out))
         return;
+    unsigned outside = 15; /* Sides that all corners are beyond. */
     for (int i = 0; i < item->count; ++i) {
-        out[i] = project(&view, in[i].x, in[i].y, in[i].z);
+        const float (*m)[4] = object->rows;
+        float x = in[i].x, y = in[i].y, z = in[i].z;
+        out[i] = (struct RenderVertex){
+            .x = m[0][0] * x + m[0][1] * y + m[0][2] * z + m[0][3],
+            .y = m[1][0] * x + m[1][1] * y + m[1][2] * z + m[1][3],
+            .w = m[2][0] * x + m[2][1] * y + m[2][2] * z + m[2][3],
+            .color = 0xffffffff,
+        };
+        float across = out[i].x * r->area[0] + out[i].w * r->area[2], up = out[i].y * r->area[1] + out[i].w * r->area[3];
+        outside &= (across < -out[i].w ? 1u : 0) | (across > out[i].w ? 2u : 0) | (up < -out[i].w ? 4u : 0) |
+                   (up > out[i].w ? 8u : 0);
         if (texture) {
             out[i].u = (in[i].u + 0.5f) / (float)texture->width;
             out[i].v = (in[i].v + 0.5f) / (float)texture->height;
@@ -520,7 +668,7 @@ static void add_item(Renderer *r, const SceneCapture *c, const Scene *scene,
     }
     if (item->count == 2)
         add_line(r, segment, out);
-    else
+    else if (!outside)
         add_triangles(r, get_texture(r, c, item->texture), out, item->count);
 }
 
@@ -534,13 +682,6 @@ typedef struct {
     const Transform *eye; /* Or NULL. */
     int view;
 } MeshWalk;
-
-static void dot_row(const Transform *t, int row, double sign, float out[4])
-{
-    for (int i = 0; i < 3; ++i)
-        out[i] = (float)(sign * t->rotation[3 * row + i]);
-    out[3] = (float)(sign * t->position[row]);
-}
 
 static int find_view(Renderer *r, const SceneSegment *segment, const SceneItem *item, double scale,
                      const Transform *eye)
@@ -558,9 +699,7 @@ static int find_view(Renderer *r, const SceneSegment *segment, const SceneItem *
     v->matrix = item->matrix;
     v->game_view = transform_multiply(base, camera);
     memcpy(v->camera, back.position, sizeof v->camera);
-    dot_row(&view, 1, -1, v->rows[0]);
-    dot_row(&view, 2, 1, v->rows[1]);
-    dot_row(&view, 0, 1, v->rows[2]);
+    get_rows(&view, v->rows);
     double left = scale * SPRITE_SIZE / segment->width / base->rotation[4];
     double up = scale * SPRITE_SIZE / segment->height / base->rotation[8];
     for (int i = 0; i < 2; ++i) {
@@ -570,24 +709,7 @@ static int find_view(Renderer *r, const SceneSegment *segment, const SceneItem *
         v->spread[i][2] = (float)(eye->rotation[1 + i] * size);
         v->spread[i][3] = 0;
     }
-    /* Ahead, and to the right of the left side and so on. */
-    for (int k = 0; k < 5; ++k) {
-        double *side = v->sides[k], length = 0;
-        int axis = k / 2;
-        for (int i = 0; i < 4; ++i) {
-            double depth = v->rows[2][i];
-            side[i] = depth;
-            if (k < 4) {
-                double place = v->rows[axis][i] * r->area[axis] + depth * r->area[2 + axis];
-                side[i] = k & 1 ? depth - place : depth + place;
-            }
-        }
-        for (int i = 0; i < 3; ++i)
-            length += side[i] * side[i];
-        length = sqrt(length);
-        for (int i = 0; i < 4 && length > 0; ++i)
-            side[i] /= length;
-    }
+    get_sides(r, v->rows, v->sides);
     return r->mesh.view_count++;
 }
 
@@ -794,6 +916,7 @@ static void flush(Renderer *r, const Mesh *mesh)
 static void start(Renderer *r)
 {
     r->vertex_count = r->batch_count = r->mesh.index_count = r->mesh.view_count = 0;
+    ++r->view;
 }
 
 void render_segment(Renderer *r, const SceneCapture *c, const Scene *scene,
@@ -913,6 +1036,34 @@ void render_cockpit(Renderer *r, const CockpitVertex *in, int count, bool fan, u
     r->near = (float)(0.02 * units);
     flush(r, NULL);
     r->near = 0;
+    glDisable(GL_DEPTH_TEST);
+}
+
+void render_solid(Renderer *r, const CockpitVertex *vertices, int count, unsigned version, double units,
+                  double light, const Transform *eye)
+{
+    float rows[3][4];
+    get_rows(eye, rows);
+    for (int i = 0; i < 3; ++i)
+        for (int k = 0; k < 3; ++k)
+            rows[i][k] *= (float)units;
+    glUseProgram(r->solid.program);
+    glUniform1f(r->solid.near_location, (float)(0.02 * units));
+    glUniform1f(r->solid.light_location, (float)SDL_clamp(light, 0.0, 1.0));
+    glUniform4fv(r->solid.area_location, 1, r->area);
+    glUniform4fv(r->solid.rows_location, 3, rows[0]);
+    glBindVertexArray(r->solid.vertex_array);
+    if (version != r->solid.version) {
+        r->solid.version = version;
+        glBindBuffer(GL_ARRAY_BUFFER, r->solid.vertex_buffer);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)count * sizeof *vertices), vertices, GL_STATIC_DRAW);
+    }
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, r->white);
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDrawArrays(GL_TRIANGLES, 0, count);
     glDisable(GL_DEPTH_TEST);
 }
 

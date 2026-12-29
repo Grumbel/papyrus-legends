@@ -36,6 +36,7 @@ typedef struct {
     /* Triangles with flat colors. */
     CockpitVertex *solid;
     int solid_count, solid_space;
+    unsigned version; /* Changes with them, from 1 on. */
     /* And with the picture of the panel. */
     CockpitVertex panel[PANEL_CORNERS];
     int panel_count;

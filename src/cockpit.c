@@ -381,8 +381,10 @@ void cockpit_update(Cockpit *c, const Picture *screen, const uint32_t colors[256
     int levers[3] = { 0 }, height = screen->height;
     if (game->stock_car) {
         /* Nothing in it moves but the picture of the panel. */
-        if (!c->solid)
+        if (!c->solid) {
             stockcar_build(c);
+            ++c->version;
+        }
         return;
     }
     read_levels(screen, colors, levers);
@@ -393,6 +395,7 @@ void cockpit_update(Cockpit *c, const Picture *screen, const uint32_t colors[256
     memcpy(c->levers, levers, sizeof levers);
     c->shifting = shifting;
     c->height = height;
+    ++c->version;
     c->solid_count = c->panel_count = 0;
     build_tub(c);
     const Panel *panel = find_panel(height);

@@ -25,9 +25,22 @@ typedef struct {
     Transform *bases; /* The zoom of the view at that time, if there is no parent. */
     int *matches; /* The same matrices in the previous scene, or -1. */
     int camera_space, base_space, match_space;
+    const Scene *scene; /* What the next ones are for. */
+    uint64_t scene_time;
+    int scene_matrices;
+    float *radii;       /* Of what has each matrix, around its origin. */
+    struct RenderObject *objects;
+    int radius_space, object_space;
+    unsigned view;      /* Counts all views that were drawn. */
     struct RenderVertex *vertices;
     int vertex_count, vertex_space;
     int buffer_used, buffer_space; /* Vertices in the buffer of OpenGL. */
+
+    /* The cockpit without its panel. */
+    struct {
+        int near_location, light_location, area_location, rows_location;
+        unsigned program, vertex_array, vertex_buffer, version;
+    } solid;
 
     /* The track, see mesh.h. */
     struct {
@@ -76,6 +89,11 @@ void render_car(Renderer *r, const SceneCapture *c, const Scene *scene, const ui
    parts. A texture of 0 is none. The light goes from 0 to 1. */
 void render_cockpit(Renderer *r, const CockpitVertex *vertices, int count, bool fan, unsigned texture,
                     double units_per_metre, double light, const Transform *eye);
+
+/* The same for triangles that rarely change. OpenGL keeps them until the
+   version is another one. */
+void render_solid(Renderer *r, const CockpitVertex *vertices, int count, unsigned version, double units_per_metre,
+                  double light, const Transform *eye);
 
 /* Draws a texture on an upright rectangle in front of the camera. Positions
    are forward, left and up in the game's units. */

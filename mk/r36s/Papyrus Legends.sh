@@ -30,12 +30,16 @@ export XDG_STATE_HOME="$GAMEDIR/conf/state"
 export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
 export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}"
 export SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-alsa}"
-# On ArkOS libEGL.so.1 is not the Mali driver, which has EGL and GLES.
-if [ -z "${SDL_EGL_LIBRARY:-}" ] && [ -e /usr/lib/aarch64-linux-gnu/libMali.so ]; then
-  export SDL_EGL_LIBRARY=/usr/lib/aarch64-linux-gnu/libMali.so
-  export SDL_VIDEO_EGL_DRIVER="${SDL_VIDEO_EGL_DRIVER:-$SDL_EGL_LIBRARY}"
-  export SDL_VIDEO_GL_DRIVER="${SDL_VIDEO_GL_DRIVER:-$SDL_EGL_LIBRARY}"
-fi
+# On ArkOS libEGL.so.1 is not always the Mali driver, which has EGL and GLES.
+# There can be two of them. The one in /usr/lib can be too old for the kernel,
+# and the system uses the one in /usr/local/lib.
+for mali in /usr/local/lib/aarch64-linux-gnu/libmali.so /usr/lib/aarch64-linux-gnu/libMali.so; do
+  if [ -z "${SDL_EGL_LIBRARY:-}" ] && [ -e "$mali" ]; then
+    export SDL_EGL_LIBRARY="$mali"
+    export SDL_VIDEO_EGL_DRIVER="${SDL_VIDEO_EGL_DRIVER:-$mali}"
+    export SDL_VIDEO_GL_DRIVER="${SDL_VIDEO_GL_DRIVER:-$mali}"
+  fi
+done
 
 # Select+Start quits. SDL3 is the one in libs/, which ArkOS does not have.
 $GPTOKEYB "papyrus-legends" &

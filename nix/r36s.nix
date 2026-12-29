@@ -139,6 +139,18 @@ let
   sdl3 = pkgs.stdenv.mkDerivation {
     pname = "sdl3-r36s";
     inherit (pkgs.sdl3) version src;
+
+    # Without fences between the GPU and the display, which the Mali driver of
+    # ArkOS does not have, SDL waits for each picture to show before the next
+    # one can start. That limits games to 30 or 20 pictures per second. The
+    # older way uses three buffers.
+    postPatch = ''
+      substituteInPlace src/video/kmsdrm/SDL_kmsdrmopengles.c --replace-fail \
+        'if ( (SDL_GetHintBoolean(SDL_HINT_VIDEO_DOUBLE_BUFFER, false)) || (!SDL_EGL_HasExtension(_this, SDL_EGL_DISPLAY_EXTENSION, "EGL_ANDROID_native_fence_sync")) ) {' \
+        'if (!SDL_EGL_HasExtension(_this, SDL_EGL_DISPLAY_EXTENSION, "EGL_ANDROID_native_fence_sync")) {
+                windata->swap_window = KMSDRM_GLES_SwapWindowLegacy;
+            } else if (SDL_GetHintBoolean(SDL_HINT_VIDEO_DOUBLE_BUFFER, false)) {'
+    '';
     nativeBuildInputs = [ pkgs.cmake pkgs.pkg-config ];
     env = {
       PKG_CONFIG_LIBDIR = "${sysroot}/usr/lib/${multiarch}/pkgconfig:${sysroot}/usr/share/pkgconfig";

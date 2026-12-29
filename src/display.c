@@ -397,7 +397,7 @@ static void draw_cockpit(Display *d, const Transform *eye)
 {
     const Cockpit *k = &d->cockpit;
     Renderer *r = &d->renderer;
-    render_cockpit(r, k->solid, k->solid_count, false, 0, units_per_metre, d->light, eye);
+    render_solid(r, k->solid, k->solid_count, k->version, units_per_metre, d->light, eye);
     render_cockpit(r, k->panel, k->panel_count, false, d->panel_texture, units_per_metre, 1, eye);
     for (int side = 0; side < cockpit_mirror_count(); ++side) {
         Mirror mirror = cockpit_mirror(side);
