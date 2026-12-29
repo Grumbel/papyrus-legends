@@ -27,6 +27,7 @@ typedef struct {
     int camera_space, base_space, match_space;
     struct RenderVertex *vertices;
     int vertex_count, vertex_space;
+    int buffer_used, buffer_space; /* Vertices in the buffer of OpenGL. */
     struct RenderBatch *batches;
     int batch_count, batch_space;
 } Renderer;

@@ -29,7 +29,12 @@ typedef struct {
     double light; /* Dark while the game fades. */
     unsigned panel_texture, mirror_textures[2], mirror_buffers[2];
     uint32_t panel[PANEL_PIXELS]; /* What the texture shows. */
-    int panel_width;
+    int panel_width, panel_zoom;
+    int mirror_divide[2]; /* Of the size of the textures. */
+    bool small;           /* The window, so less detail is enough. */
+    unsigned pictures;
+    uint64_t cockpit_time; /* Of the scene that the cockpit was prepared for. */
+    bool cockpit_small;
 } Display;
 
 /* Without OpenGL the program still runs. Fails if VR was asked for and is

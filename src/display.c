@@ -14,6 +14,8 @@ enum {
     SAMPLES = 4,
     MIRROR_WIDTH = 1024, /* Smoothed by mipmaps. */
     MIRROR_HEIGHT = 424,
+    SMALL_WINDOW = 800, /* Up to this width, everything is made smaller. */
+    SMALL_MIRROR = 4,   /* The size is divided by this. */
     PANEL_SCALE = 6,
 };
 
@@ -268,6 +270,11 @@ static void prepare_cockpit(Display *d, const Scene *scene)
 {
     static uint32_t pixels[PANEL_PIXELS * PANEL_SCALE * PANEL_SCALE / 4];
     const uint32_t *colors = d->video.colors;
+    /* There are several pictures of each scene. */
+    if (scene->time == d->cockpit_time && d->small == d->cockpit_small)
+        return;
+    d->cockpit_time = scene->time;
+    d->cockpit_small = d->small;
     uint32_t brightest = 0;
     for (int i = 0; i < 256; ++i)
         for (int k = 0; k < 24; k += 8)
@@ -280,8 +287,11 @@ static void prepare_cockpit(Display *d, const Scene *scene)
     PanelArea area = cockpit_panel_area();
     int left = area.x * screen->width / VGA_WIDTH, width = area.width * screen->width / VGA_WIDTH;
     int top = area.y * screen->height / VGA_HEIGHT, height = area.height * screen->height / VGA_HEIGHT;
-    bool changed = width != d->panel_width;
+    /* Larger, so that filtering keeps the edges of pixels. */
+    int zoom = (d->small ? 2 : PANEL_SCALE) * VGA_WIDTH / screen->width;
+    bool changed = width != d->panel_width || zoom != d->panel_zoom;
     d->panel_width = width;
+    d->panel_zoom = zoom;
     for (int y = 0; y < height; ++y) {
         const uint8_t *row = screen->pixels + (top + y) * screen->width + left;
         for (int x = 0; x < width; ++x) {
@@ -292,15 +302,21 @@ static void prepare_cockpit(Display *d, const Scene *scene)
     }
     if (!changed)
         return;
-    /* Larger, so that filtering keeps the edges of pixels. */
-    int zoom = screen->width > VGA_WIDTH ? PANEL_SCALE / 2 : PANEL_SCALE;
-    for (int y = 0; y < height * zoom; ++y)
-        for (int x = 0; x < width * zoom; ++x)
-            pixels[y * width * zoom + x] = d->panel[y / zoom * width + x / zoom];
+    uint32_t *out = pixels;
+    for (int y = 0; y < height; ++y) {
+        const uint32_t *row = out;
+        for (int x = 0; x < width; ++x)
+            for (int k = 0; k < zoom; ++k)
+                *out++ = d->panel[y * width + x];
+        for (int k = 1; k < zoom; ++k, out += width * zoom)
+            memcpy(out, row, (size_t)(width * zoom) * sizeof *out);
+    }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, d->panel_texture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width * zoom, height * zoom, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, d->small ? GL_LINEAR : GL_LINEAR_MIPMAP_LINEAR);
+    if (!d->small)
+        glGenerateMipmap(GL_TEXTURE_2D);
 }
 
 /* Draws the world for any eye. The game's own mirrors are other segments with
@@ -357,14 +373,24 @@ static void draw_mirror(Display *d, const SceneCapture *c, int side, const Trans
     double near = mirror_transform(&mirror, eye, curve, &view);
     if (near <= 0)
         return;
+    int divide = d->small ? SMALL_MIRROR : 1;
+    if (divide != d->mirror_divide[side]) {
+        d->mirror_divide[side] = divide;
+        glBindTexture(GL_TEXTURE_2D, d->mirror_textures[side]);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, MIRROR_WIDTH / divide, MIRROR_HEIGHT / divide, 0, GL_RGBA,
+                     GL_UNSIGNED_BYTE, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, d->small ? GL_LINEAR : GL_LINEAR_MIPMAP_LINEAR);
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, d->mirror_buffers[side]);
-    glViewport(0, 0, MIRROR_WIDTH, MIRROR_HEIGHT);
+    glViewport(0, 0, MIRROR_WIDTH / divide, MIRROR_HEIGHT / divide);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     draw_world(d, c, &view);
     render_car(&d->renderer, c, scene, d->video.colors, &view, near, false);
-    glBindTexture(GL_TEXTURE_2D, d->mirror_textures[side]);
-    glGenerateMipmap(GL_TEXTURE_2D);
+    if (!d->small) {
+        glBindTexture(GL_TEXTURE_2D, d->mirror_textures[side]);
+        glGenerateMipmap(GL_TEXTURE_2D);
+    }
 }
 
 static void draw_cockpit(Display *d, const Transform *eye)
@@ -416,10 +442,16 @@ static bool draw_window_seat(Display *d, const SceneCapture *c)
     if (!base || segment->width != scene->screen.width)
         return false;
     int left, top, width, height;
+    SDL_GetWindowSizeInPixels(d->video.window, &width, &height);
+    d->small = width <= SMALL_WINDOW;
     prepare_cockpit(d, scene);
     glDisable(GL_DEPTH_TEST);
+    /* Slow computers with small screens take turns with the mirrors. */
+    ++d->pictures;
     for (int side = 0; side < cockpit_mirror_count(); ++side)
-        draw_mirror(d, c, side, base);
+        if (!d->small || cockpit_mirror_count() < 2 || d->pictures % 2 == (unsigned)side ||
+            d->mirror_divide[side] != SMALL_MIRROR)
+            draw_mirror(d, c, side, base);
     video_begin(&d->video);
     video_viewport(&d->video, &left, &top, &width, &height);
     bool wide = d->settings->wide;

@@ -6,19 +6,24 @@
 #include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "gl.h"
 
 #include "game.h"
 
+enum {
+    BUFFER_VERTICES = 1 << 16,
+};
+
 struct RenderVertex {
     float x, y, w, u, v;
-    uint32_t color;
+    uint32_t color; /* An alpha of 0 means without the texture. */
 };
 
 struct RenderBatch {
     int first, count;
-    unsigned texture;
+    unsigned texture; /* Or 0 if nothing in it has one. */
     bool hole; /* Infinitely far, so that everything drawn later is in front. */
 };
 
@@ -45,7 +50,7 @@ static const char fragment_source[] =
     "in vec4 shade;\n"
     "out vec4 color;\n"
     "uniform sampler2D image;\n"
-    "void main() { color = texture(image, uv) * shade; }\n";
+    "void main() { color = mix(vec4(1.0), texture(image, uv), shade.a) * vec4(shade.rgb, 1.0); }\n";
 
 bool render_open(Renderer *r)
 {
@@ -275,7 +280,7 @@ void render_pose(Renderer *r, const Scene *previous, const Scene *current, uint6
 static unsigned get_texture(Renderer *r, const SceneCapture *c, int index)
 {
     if (index < 0)
-        return r->white;
+        return 0;
     if (r->textures[index] && r->palettes[index] == r->palette)
         return r->textures[index];
     const Texture *t = c->textures[index];
@@ -329,17 +334,23 @@ static void add_triangles(Renderer *r, unsigned texture, const struct RenderVert
 {
     int added = 3 * (count - 2);
     struct RenderBatch *batch = r->batch_count ? &r->batches[r->batch_count - 1] : NULL;
-    if (!batch || batch->texture != texture || batch->hole != r->hole) {
+    /* What has no texture goes with its neighbours, as each batch costs time. */
+    if (batch && !batch->texture)
+        batch->texture = texture;
+    if (!batch || (texture && batch->texture != texture) || batch->hole != r->hole) {
         r->batches = reserve(r->batches, r->batch_count + 1, &r->batch_space, sizeof *r->batches);
         batch = &r->batches[r->batch_count++];
         *batch = (struct RenderBatch){ r->vertex_count, 0, texture, r->hole };
     }
     r->vertices = reserve(r->vertices, r->vertex_count + added, &r->vertex_space, sizeof *r->vertices);
+    int first = r->vertex_count;
     for (int i = 2; i < count; ++i) {
         r->vertices[r->vertex_count++] = v[0];
         r->vertices[r->vertex_count++] = v[i - 1];
         r->vertices[r->vertex_count++] = v[i];
     }
+    for (int i = first; !texture && i < r->vertex_count; ++i)
+        r->vertices[i].color &= 0xffffff;
     batch->count += added;
 }
 
@@ -361,7 +372,7 @@ static void add_line(Renderer *r, const SceneSegment *segment, const struct Rend
         quad[i].x += nx * side;
         quad[i].y += ny * side;
     }
-    add_triangles(r, r->white, quad, 4);
+    add_triangles(r, 0, quad, 4);
 }
 
 /* Sky, ground and horizon are a box around the camera, 20 inches in radius
@@ -432,6 +443,33 @@ static void add_item(Renderer *r, const SceneCapture *c, const Scene *scene,
         add_triangles(r, get_texture(r, c, item->texture), out, item->count);
 }
 
+/* Copies the vertices to where buffer_used says. */
+static bool fill_buffer(Renderer *r)
+{
+    size_t size = (size_t)r->vertex_count * sizeof *r->vertices;
+#ifdef __EMSCRIPTEN__
+    /* Browsers cannot map buffers. */
+    r->buffer_used = 0;
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)size, r->vertices, GL_STREAM_DRAW);
+#else
+    /* Fills a large buffer piece by piece, and then gets a new one. */
+    if (r->buffer_used + r->vertex_count > r->buffer_space) {
+        r->buffer_space = SDL_max(BUFFER_VERTICES, r->vertex_count);
+        r->buffer_used = 0;
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)r->buffer_space * sizeof *r->vertices), NULL,
+                     GL_STREAM_DRAW);
+    }
+    void *place = glMapBufferRange(GL_ARRAY_BUFFER, (GLintptr)((size_t)r->buffer_used * sizeof *r->vertices),
+                                   (GLsizeiptr)size, GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT |
+                                   GL_MAP_INVALIDATE_RANGE_BIT);
+    if (!place)
+        return false;
+    memcpy(place, r->vertices, size);
+    glUnmapBuffer(GL_ARRAY_BUFFER);
+#endif
+    return true;
+}
+
 static void flush(Renderer *r)
 {
     if (!r->vertex_count)
@@ -444,15 +482,16 @@ static void flush(Renderer *r)
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glBindVertexArray(r->vertex_array);
     glBindBuffer(GL_ARRAY_BUFFER, r->vertex_buffer);
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)r->vertex_count * sizeof *r->vertices),
-                 r->vertices, GL_STREAM_DRAW);
+    if (!fill_buffer(r))
+        return;
     for (int i = 0; i < r->batch_count; ++i) {
         const struct RenderBatch *batch = &r->batches[i];
         if (r->near > 0 && batch->hole != (i > 0 && r->batches[i - 1].hole))
             glUniform1f(r->near_location, batch->hole ? r->near * 1e-6f : r->near);
-        glBindTexture(GL_TEXTURE_2D, batch->texture);
-        glDrawArrays(GL_TRIANGLES, batch->first, batch->count);
+        glBindTexture(GL_TEXTURE_2D, batch->texture ? batch->texture : r->white);
+        glDrawArrays(GL_TRIANGLES, r->buffer_used + batch->first, batch->count);
     }
+    r->buffer_used += r->vertex_count;
 }
 
 void render_segment(Renderer *r, const SceneCapture *c, const Scene *scene,
@@ -555,7 +594,7 @@ void render_cockpit(Renderer *r, const CockpitVertex *in, int count, bool fan, u
                 v[k].color = 0xff000000 | ((a->color & 0xff00ff) * level >> 8 & 0xff00ff) |
                              ((a->color & 0xff00) * level >> 8 & 0xff00);
         }
-        add_triangles(r, texture ? texture : r->white, v, 3);
+        add_triangles(r, texture, v, 3);
     }
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);

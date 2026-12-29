@@ -101,6 +101,7 @@ See [Controls](docs/CONTROLS.md) and the
 | Output of the flake | |
 | --- | --- |
 | `papyrus-legends-win64`, `-win64-zip` | Windows, built with MinGW. `nix run .#papyrus-legends-win64 -- GAME_DIRECTORY` runs it under Wine. |
+| `papyrus-legends-gles` | The Linux program for graphics chips without OpenGL 3.3, such as an R36S with NixOS. It has no VR. |
 | `papyrus-legends-r36s-portmaster`, `-portmaster-zip` | A PortMaster port for the R36S and similar handhelds with ArkOS, see [its README](mk/r36s/README.md). |
 | `papyrus-legends-wasm` | A web page. `nix run .#papyrus-legends-wasm` serves and opens it. |
 | `site` | The website with all of these. `nix run .#site-serve` serves it. |

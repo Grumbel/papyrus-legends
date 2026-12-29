@@ -82,6 +82,7 @@ bool gl_load(void);
     X(glGetString) \
     X(glGetUniformLocation) \
     X(glLinkProgram) \
+    X(glMapBufferRange) \
     X(glPixelStorei) \
     X(glReadPixels) \
     X(glRenderbufferStorage) \
@@ -93,6 +94,7 @@ bool gl_load(void);
     X(glTexSubImage2D) \
     X(glUniform1f) \
     X(glUniform4fv) \
+    X(glUnmapBuffer) \
     X(glUseProgram) \
     X(glVertexAttribPointer) \
     X(glViewport)
@@ -146,6 +148,7 @@ GL_FUNCTIONS(GL_DECLARE)
 #define glGetString papyrus_glGetString
 #define glGetUniformLocation papyrus_glGetUniformLocation
 #define glLinkProgram papyrus_glLinkProgram
+#define glMapBufferRange papyrus_glMapBufferRange
 #define glPixelStorei papyrus_glPixelStorei
 #define glReadPixels papyrus_glReadPixels
 #define glRenderbufferStorage papyrus_glRenderbufferStorage
@@ -157,6 +160,7 @@ GL_FUNCTIONS(GL_DECLARE)
 #define glTexSubImage2D papyrus_glTexSubImage2D
 #define glUniform1f papyrus_glUniform1f
 #define glUniform4fv papyrus_glUniform4fv
+#define glUnmapBuffer papyrus_glUnmapBuffer
 #define glUseProgram papyrus_glUseProgram
 #define glVertexAttribPointer papyrus_glVertexAttribPointer
 #define glViewport papyrus_glViewport

@@ -152,15 +152,35 @@ void video_begin(Video *v)
 unsigned video_upload(Video *v, const Picture *picture, int key)
 {
     static uint32_t pixels[PICTURE_PIXELS];
+    static uint8_t shown[PICTURE_PIXELS];
+    static uint32_t colors[256];
+    static int shown_key;
     int width = picture->width, height = picture->height;
-    for (int i = 0; i < width * height; ++i)
-        pixels[i] = picture->pixels[i] == key ? 0 : v->colors[picture->pixels[i]];
+    bool fresh = width != v->width || height != v->height;
+    int first = 0, last = height;
+    /* Most of a picture is often the same as before. */
+    if (!fresh && key == shown_key && !memcmp(colors, v->colors, sizeof colors)) {
+        size_t row = (size_t)width;
+        while (first < last && !memcmp(shown + row * (size_t)first, picture->pixels + row * (size_t)first, row))
+            ++first;
+        while (first < last && !memcmp(shown + row * (size_t)(last - 1),
+                                       picture->pixels + row * (size_t)(last - 1), row))
+            --last;
+    }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, v->texture);
-    if (width != v->width || height != v->height)
+    if (first == last)
+        return v->texture;
+    for (int i = first * width; i < last * width; ++i)
+        pixels[i] = picture->pixels[i] == key ? 0 : v->colors[picture->pixels[i]];
+    if (fresh)
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     else
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, first, width, last - first, GL_RGBA, GL_UNSIGNED_BYTE,
+                        pixels + first * width);
+    memcpy(shown + first * width, picture->pixels + first * width, (size_t)((last - first) * width));
+    memcpy(colors, v->colors, sizeof colors);
+    shown_key = key;
     v->width = width;
     v->height = height;
     return v->texture;
