@@ -28,7 +28,8 @@ typedef struct {
     Cockpit cockpit;
     double light; /* Dark while the game fades. */
     unsigned panel_texture, mirror_textures[2], mirror_buffers[2];
-    uint32_t panel[PANEL_PIXELS]; /* What the texture shows. */
+    uint8_t panel[PANEL_PIXELS]; /* What the texture shows. */
+    uint32_t panel_colors[256];
     int panel_width, panel_zoom;
     int mirror_divide[2]; /* Of the size of the textures. */
     bool small;           /* The window, so less detail is enough. */

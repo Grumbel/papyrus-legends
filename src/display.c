@@ -289,31 +289,39 @@ static void prepare_cockpit(Display *d, const Scene *scene)
     int top = area.y * screen->height / VGA_HEIGHT, height = area.height * screen->height / VGA_HEIGHT;
     /* Larger, so that filtering keeps the edges of pixels. */
     int zoom = (d->small ? 2 : PANEL_SCALE) * VGA_WIDTH / screen->width;
-    bool changed = width != d->panel_width || zoom != d->panel_zoom;
+    bool resized = width != d->panel_width || zoom != d->panel_zoom;
+    bool fresh = resized || memcmp(colors, d->panel_colors, sizeof d->panel_colors);
     d->panel_width = width;
     d->panel_zoom = zoom;
+    memcpy(d->panel_colors, colors, sizeof d->panel_colors);
+    /* Often only some digits have changed. */
+    int first = height, last = 0;
     for (int y = 0; y < height; ++y) {
         const uint8_t *row = screen->pixels + (top + y) * screen->width + left;
-        for (int x = 0; x < width; ++x) {
-            uint32_t color = colors[row[x]];
-            changed |= d->panel[y * width + x] != color;
-            d->panel[y * width + x] = color;
-        }
+        if (!fresh && !memcmp(d->panel + y * width, row, (size_t)width))
+            continue;
+        memcpy(d->panel + y * width, row, (size_t)width);
+        first = SDL_min(first, y);
+        last = y + 1;
     }
-    if (!changed)
+    if (first >= last)
         return;
     uint32_t *out = pixels;
-    for (int y = 0; y < height; ++y) {
+    for (int y = first; y < last; ++y) {
         const uint32_t *row = out;
         for (int x = 0; x < width; ++x)
             for (int k = 0; k < zoom; ++k)
-                *out++ = d->panel[y * width + x];
+                *out++ = colors[d->panel[y * width + x]];
         for (int k = 1; k < zoom; ++k, out += width * zoom)
             memcpy(out, row, (size_t)(width * zoom) * sizeof *out);
     }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, d->panel_texture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width * zoom, height * zoom, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    if (resized)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width * zoom, height * zoom, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    else
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, first * zoom, width * zoom, (last - first) * zoom, GL_RGBA,
+                        GL_UNSIGNED_BYTE, pixels);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, d->small ? GL_LINEAR : GL_LINEAR_MIPMAP_LINEAR);
     if (!d->small)
         glGenerateMipmap(GL_TEXTURE_2D);
