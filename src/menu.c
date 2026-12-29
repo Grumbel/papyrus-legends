@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "font.h"
+#include "platform.h"
 
 enum {
     LINE = 16,
@@ -324,4 +325,24 @@ void menu_draw(Menu *m)
     }
     print(m, LEFT + 10, top + height - 20, *m->message ? m->message : "Arrows, Return, Escape",
           *m->message ? bright_color : hint_color);
+}
+
+void menu_draw_list(Menu *m, const char *title, const char *const *lines, int count, int at,
+                    const char *hint)
+{
+    int shown = 0;
+    while (count < 0 ? lines[shown] != NULL : shown < count)
+        ++shown;
+    int height = LINE * (shown + 5), top = (MENU_HEIGHT - height) / 2;
+    memset(m->pixels, 0, sizeof m->pixels);
+    fill(m, LEFT, top, WIDTH, height, panel_color);
+    fill(m, LEFT, top, WIDTH, TITLE, title_color);
+    print(m, LEFT + 10, top + 5, title, white);
+    for (int i = 0; i < shown; ++i) {
+        int y = top + FIRST + i * LINE;
+        if (i == at && count > 0)
+            fill(m, LEFT + 4, y - 2, WIDTH - 8, LINE, cursor_color);
+        print(m, LEFT + 10, y, lines[i], i == at || count < 0 ? white : text_color);
+    }
+    print(m, LEFT + 10, top + height - 20, hint, hint_color);
 }

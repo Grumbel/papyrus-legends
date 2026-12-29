@@ -2,7 +2,7 @@
 
 #include "display.h"
 
-#include <epoxy/gl.h>
+#include "gl.h"
 
 #include "game.h"
 #include "stockcar.h"
@@ -455,7 +455,9 @@ static void draw_eyes(Display *d, const SceneCapture *c, const VrEye eyes[2], bo
         for (int side = 0; side < cockpit_mirror_count() && cockpit; ++side)
             draw_mirror(d, c, side, &eye);
         vr_bind_eye(d->vr, i);
+#ifndef PAPYRUS_GLES
         glEnable(GL_MULTISAMPLE);
+#endif
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         if (seated) {

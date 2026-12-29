@@ -3,17 +3,27 @@
 
 #include "vr.h"
 
+#ifdef PAPYRUS_OPENXR
+
 #include <SDL3/SDL.h>
 
-#include <epoxy/gl.h>
+#include "gl.h"
 
+#ifdef _WIN32
+#include <windows.h>
+#include <unknwn.h>
+#else
 #include <dlfcn.h>
+#endif
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#define XR_USE_PLATFORM_WIN32
+#else
 /* The platform types of the graphics bindings, without the platforms'
  * headers. The handles come from the current context. */
 struct _XDisplay;
@@ -27,6 +37,7 @@ typedef void *EGLContext;
 typedef unsigned int EGLenum;
 #define XR_USE_PLATFORM_XLIB
 #define XR_USE_PLATFORM_EGL
+#endif
 #define XR_USE_GRAPHICS_API_OPENGL
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
@@ -62,6 +73,14 @@ struct Vr {
     XrTime display_time;
     XrView views[2];
 };
+
+#ifdef _WIN32
+
+void vr_preload(void)
+{
+}
+
+#else
 
 /* SteamVR's runtime is not built for this program's library paths. It
  * needs libuuid and libEGL to load at all, and looks for the Vulkan
@@ -160,6 +179,8 @@ static int current_egl(XrGraphicsBindingEGLMNDX *b)
     }
     return 1;
 }
+
+#endif
 
 /* vrclient takes a pending GL error for one of its own. */
 static void drain_gl_errors(void)
@@ -293,14 +314,41 @@ static int has_extension(const XrExtensionProperties *exts, uint32_t n, const ch
 
 static int open_runtime(Vr *vr, const char *app_name)
 {
+    const void *binding;
+    const char *platform;
+    int use_egl = 0;
+#ifdef _WIN32
+    /* SDL loads opengl32.dll, and so does the driver. */
+    HMODULE library = GetModuleHandleA("opengl32.dll");
+    HGLRC(WINAPI *get_context)(void) = NULL;
+    HDC(WINAPI *get_dc)(void) = NULL;
+    if (library) {
+        get_context = (HGLRC(WINAPI *)(void))(void *)GetProcAddress(library, "wglGetCurrentContext");
+        get_dc = (HDC(WINAPI *)(void))(void *)GetProcAddress(library, "wglGetCurrentDC");
+    }
+    XrGraphicsBindingOpenGLWin32KHR wgl = {.type = XR_TYPE_GRAPHICS_BINDING_OPENGL_WIN32_KHR};
+    if (get_context && get_dc) {
+        wgl.hDC = get_dc();
+        wgl.hGLRC = get_context();
+    }
+    if (!wgl.hGLRC) {
+        fprintf(stderr, "papyrus-legends: VR: the window has no OpenGL context\n");
+        return 0;
+    }
+    binding = &wgl;
+    platform = "WGL";
+#else
     XrGraphicsBindingOpenGLXlibKHR glx;
     XrGraphicsBindingEGLMNDX egl;
     int use_glx = current_glx(&glx);
-    int use_egl = !use_glx && current_egl(&egl);
+    use_egl = !use_glx && current_egl(&egl);
     if (!use_glx && !use_egl) {
         fprintf(stderr, "papyrus-legends: VR: the window's OpenGL context is neither GLX nor EGL\n");
         return 0;
     }
+    binding = use_glx ? (const void *)&glx : (const void *)&egl;
+    platform = use_glx ? "GLX" : "EGL";
+#endif
 
     uint32_t n = 0;
     XrResult r = xrEnumerateInstanceExtensionProperties(NULL, 0, &n, NULL);
@@ -325,12 +373,13 @@ static int open_runtime(Vr *vr, const char *app_name)
     }
     enable[enable_n++] = XR_KHR_OPENGL_ENABLE_EXTENSION_NAME;
     if (ok && use_egl) {
-        if (!has_extension(exts, n, XR_MNDX_EGL_ENABLE_EXTENSION_NAME)) {
+        static const char egl_extension[] = "XR_MNDX_egl_enable";
+        if (!has_extension(exts, n, egl_extension)) {
             fprintf(stderr, "papyrus-legends: VR: the window uses EGL, which this OpenXR runtime "
                             "does not support (XR_MNDX_egl_enable). Try SDL_VIDEO_DRIVER=x11.\n");
             ok = 0;
         }
-        enable[enable_n++] = XR_MNDX_EGL_ENABLE_EXTENSION_NAME;
+        enable[enable_n++] = egl_extension;
     }
     free(exts);
     if (!ok)
@@ -394,7 +443,7 @@ static int open_runtime(Vr *vr, const char *app_name)
 
     drain_gl_errors();
     XrSessionCreateInfo sci = {.type = XR_TYPE_SESSION_CREATE_INFO};
-    sci.next = use_glx ? (const void *)&glx : (const void *)&egl;
+    sci.next = binding;
     sci.systemId = vr->system;
     r = xrCreateSession(vr->instance, &sci, &vr->session);
     if (XR_FAILED(r)) {
@@ -486,7 +535,7 @@ static int open_runtime(Vr *vr, const char *app_name)
             return 0;
     }
     snprintf(vr->description, sizeof vr->description, "OpenXR, %s, %s, %dx%d per eye, %s",
-             ip.runtimeName, sp.systemName, vr->eye[0].w, vr->eye[0].h, use_glx ? "GLX" : "EGL");
+             ip.runtimeName, sp.systemName, vr->eye[0].w, vr->eye[0].h, platform);
     return 1;
 }
 
@@ -835,3 +884,35 @@ int vr_paced(const Vr *vr)
 {
     return !vr->sim && vr->running && !vr->exit_requested;
 }
+
+#else
+
+#include <stdio.h>
+
+void vr_preload(void)
+{
+}
+
+Vr *vr_open(const char *app_name, int simulate)
+{
+    (void)app_name;
+    (void)simulate;
+    fprintf(stderr, "papyrus-legends: this build has no support for headsets\n");
+    return NULL;
+}
+
+/* Never called without a headset, except to close it. */
+void vr_close(Vr *vr) { (void)vr; }
+const char *vr_description(const Vr *vr) { (void)vr; return ""; }
+int vr_begin_frame(Vr *vr, VrEye eye[2]) { (void)vr; (void)eye; return VR_IDLE; }
+int vr_sample_mask(const Vr *vr) { (void)vr; return 0; }
+int vr_set_samples(Vr *vr, int samples) { (void)vr; return !samples; }
+void vr_bind_eye(Vr *vr, int eye) { (void)vr; (void)eye; }
+void vr_finish_eye(Vr *vr, int eye) { (void)vr; (void)eye; }
+void vr_end_frame(Vr *vr) { (void)vr; }
+void vr_mirror(Vr *vr, int w, int h) { (void)vr; (void)w; (void)h; }
+void vr_recenter(Vr *vr) { (void)vr; }
+int vr_exit_requested(const Vr *vr) { (void)vr; return 0; }
+int vr_paced(const Vr *vr) { (void)vr; return 0; }
+
+#endif

@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "name": "papyrus-legends.zip",
+  "items": ["Papyrus Legends.sh", "papyrus-legends"],
+  "items_opt": null,
+  "attr": {
+    "title": "Papyrus Legends",
+    "desc": "Runs the DOS versions of IndyCar Racing, IndyCar Racing II, NASCAR Racing and NASCAR Racing 2. The games are not included.",
+    "inst": "Copy the folder of each installed game into ports/papyrus-legends/games/, then start the port. Version @version@.",
+    "genres": ["racing", "simulation"],
+    "porter": ["Ingo Ruhnke"],
+    "image": {},
+    "rtr": false,
+    "runtime": null,
+    "reqs": [],
+    "arch": ["aarch64"]
+  }
+}

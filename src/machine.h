@@ -7,7 +7,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include <unicorn/unicorn.h>
+#include "cpu.h"
 
 #include "state.h"
 

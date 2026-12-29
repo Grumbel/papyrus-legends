@@ -1,44 +1,63 @@
+# SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
 {
-  description = "Papyrus Legends: IndyCar Racing and NASCAR Racing on Linux with SDL3 and OpenGL";
+  description = "Papyrus Legends: IndyCar Racing and NASCAR Racing with SDL3 and OpenGL";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   outputs = { self, nixpkgs }:
     let
       forLinux = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
-    in {
-      packages = forLinux (system:
+      perSystem = forLinux (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
+          # VERSION is the only place the version is written. A -dev version
+          # gains .<revCount>+g<shortRev> (0 when the clone is shallow).
+          versionBase = nixpkgs.lib.fileContents ./VERSION;
+          version =
+            if nixpkgs.lib.hasInfix "-dev" versionBase
+            then "${versionBase}.${toString (self.revCount or 0)}+g${self.shortRev or self.dirtyShortRev or "dirty"}"
+            else versionBase;
+          # Only what the programs are made of, so that a change to the
+          # website or the documentation builds none of them again.
+          source = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions [ ./CMakeLists.txt ./VERSION ./src ./mk ];
+          };
           nuked-opl3 = pkgs.fetchFromGitHub {
             owner = "nukeykt";
             repo = "Nuked-OPL3";
             rev = "267ec689abd2792469698a85bec1ebb4d57254ce";
             hash = "sha256-Fj1rY3bX6nPJVT1cw8F+0MS9KjZnUqOKoWNOhJ4oCO0=";
           };
+          notices = import ./nix/notices.nix { inherit pkgs nuked-opl3; };
+          runtimeLibraries = pkgs.lib.makeLibraryPath [ pkgs.libuuid pkgs.libglvnd pkgs.vulkan-loader ];
+          win = import ./nix/windows.nix { inherit pkgs version source nuked-opl3 notices; };
+          wasm = import ./nix/wasm.nix {
+            inherit pkgs version source nuked-opl3;
+            zlibSrc = pkgs.srcOnly pkgs.zlib;
+            sdlSrc = pkgs.sdl3.src;
+            sdlVersion = pkgs.sdl3.version;
+          };
+          r36s = import ./nix/r36s.nix { inherit pkgs version source nuked-opl3 notices; };
+          site = import ./nix/site.nix {
+            inherit pkgs self version;
+            packages = {
+              papyrus-legends-win64-zip = win.win64Zip;
+              papyrus-legends-r36s-portmaster-zip = r36s.portmasterZip;
+              papyrus-legends-wasm = wasm.gameWasm;
+            };
+          };
           papyrus-legends = pkgs.stdenv.mkDerivation {
             pname = "papyrus-legends";
-            version = "0.1.0";
-            src = ./src;
+            inherit version;
+            src = source;
             strictDeps = true;
-            nativeBuildInputs = [ pkgs.pkg-config ];
-            buildInputs = [ pkgs.sdl3 pkgs.unicorn pkgs.libepoxy pkgs.openxr-loader pkgs.zlib ];
-            buildPhase = ''
-              runHook preBuild
-              modules="sdl3 unicorn epoxy openxr zlib"
-              "$CC" -O2 -std=c17 -Wall -Wextra -I${nuked-opl3} $(pkg-config --cflags $modules) \
-                -o papyrus-legends *.c ${nuked-opl3}/opl3.c $(pkg-config --libs $modules) -lm
-              runHook postBuild
-            '';
-            installPhase = ''
-              runHook preInstall
-              install -Dm755 papyrus-legends "$out/bin/papyrus-legends"
-              runHook postInstall
-            '';
+            nativeBuildInputs = [ pkgs.cmake pkgs.pkg-config ];
+            buildInputs = [ pkgs.sdl3 pkgs.unicorn pkgs.openxr-loader pkgs.zlib ];
+            cmakeFlags = [ "-DPROJECT_VERSION_FULL=${version}" "-DNUKED_OPL3_DIR=${nuked-opl3}" ];
             # SteamVR needs these libraries. vr.c loads them from the RUNPATH.
             postFixup = ''
-              patchelf --add-rpath ${pkgs.lib.makeLibraryPath [ pkgs.libuuid pkgs.libglvnd pkgs.vulkan-loader ]} \
-                "$out/bin/papyrus-legends"
+              patchelf --add-rpath ${runtimeLibraries} "$out/bin/papyrus-legends"
             '';
             meta.mainProgram = "papyrus-legends";
           };
@@ -60,18 +79,44 @@
               exec dosbox-x -defaultconf -fastlaunch -exit -c 'mount c .' -c 'c:' -c "$program"
             '';
           };
+          packages = {
+            default = papyrus-legends;
+            inherit papyrus-legends;
+            papyrus-legends-dosbox = dosbox;
+            papyrus-legends-win64 = win.win64;
+            papyrus-legends-win64-zip = win.win64Zip;
+            papyrus-legends-wasm = wasm.gameWasm;
+            papyrus-legends-r36s = r36s.r36s;
+            papyrus-legends-r36s-portmaster = r36s.portmaster;
+            papyrus-legends-r36s-portmaster-zip = r36s.portmasterZip;
+          };
         in {
-          inherit papyrus-legends;
-          papyrus-legends-dosbox = dosbox;
-          default = papyrus-legends;
-        });
-      devShells = forLinux (system:
-        let pkgs = nixpkgs.legacyPackages.${system};
-        in {
-          default = pkgs.mkShell {
-            inputsFrom = [ self.packages.${system}.papyrus-legends ];
+          packages = packages // site.packages // {
+            sdl3-wasm = wasm.sdl3Wasm;
+            arkos-sysroot = r36s.sysroot;
+            sdl3-r36s = r36s.sdl3;
+            unicorn-r36s = r36s.unicorn;
+          };
+          apps = site.apps // {
+            papyrus-legends-wasm = wasm.serveApp;
+            papyrus-legends-win64 = win.win64App;
+          };
+          # `nix flake check` builds every program.
+          checks.default = pkgs.linkFarm "papyrus-legends-packages"
+            (removeAttrs packages [ "default" ]);
+          devShells.default = pkgs.mkShell {
+            inputsFrom = [ papyrus-legends ];
+            shellHook = ''
+              export LD_LIBRARY_PATH=${runtimeLibraries}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+            '';
             packages = [ (pkgs.python3.withPackages (p: [ p.capstone p.numpy p.pillow p.unicorn ])) ];
           };
         });
+      output = name: nixpkgs.lib.mapAttrs (_: outputs: outputs.${name}) perSystem;
+    in {
+      packages = output "packages";
+      apps = output "apps";
+      checks = output "checks";
+      devShells = output "devShells";
     };
 }

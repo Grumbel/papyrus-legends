@@ -1,8 +1,8 @@
 # AGENTS.md
 
 Papyrus Legends is an SDL3 host that runs the DOS versions of IndyCar
-Racing, IndyCar Racing II, NASCAR Racing and NASCAR Racing 2 on Linux
-through Unicorn. README.md describes its use, and
+Racing, IndyCar Racing II, NASCAR Racing and NASCAR Racing 2 through
+Unicorn, on Linux, Windows, the R36S and in browsers. README.md describes its use, and
 docs/REVERSE_ENGINEERING.md the original executables.
 
 - The game data is `../IndyCar-Racing_DOS_EN_eXoDOS-Release.zip`. Unpack
@@ -10,6 +10,11 @@ docs/REVERSE_ENGINEERING.md the original executables.
   in `../IndyCR2/ICR2`, the others are in `../NASCAR` and
   `../NASCAR_Racing_2_[Papyrus][1996]`. Test changes with all of them, and
   the second also with `-h`.
+- After changes to `src/`, also build `.#site`, which has the Windows, R36S
+  and browser builds. Test `src/interpreter.c` with `tests/cpu.sh`.
+- Files of the user, memory and the clock differ between platforms: use
+  `platform.h`, and only functions of OpenGL ES 3.0 without a `PAPYRUS_GLES`
+  check. Add new OpenGL functions to the list in `gl.h`.
 - Build with `nix build`. `nix develop` has the libraries and Python with
   Capstone and Unicorn for analysis.
 - Test with `--script` (see README.md) and look at the screenshots.
@@ -21,6 +26,11 @@ docs/REVERSE_ENGINEERING.md the original executables.
 - `main.c`: options, the emulation loop, interrupt controller, timer,
   VGA ports and scripts. The emulator has its own thread; the main thread
   owns the window and OpenGL.
+- `cpu.h`: Unicorn, or the same functions of `interpreter.c`, an x86
+  interpreter for WebAssembly.
+- `platform.c`: what Windows and WebAssembly lack.
+- `gl.c`: loads OpenGL 3.3 or OpenGL ES 3.0.
+- `picker.c`: finds and offers games when started without one.
 - `machine.c`: CPU setup, descriptors, memory allocation and DPMI.
 - `le.c`: executable loader.
 - `unpatch.c`: rewrites the game's self-modifying code for speed.
@@ -47,3 +57,11 @@ docs/REVERSE_ENGINEERING.md the original executables.
 - `video.c`: the window and the 2D picture.
 - `display.c`: combines 2D and 3D for the window and the headset.
 - `vr.c`: OpenXR, and a simulated headset.
+
+## Other files
+
+- `VERSION`: the only place of the version. `CMakeLists.txt` builds all
+  platforms, `nix/` has one file for each and `site.nix` for the website.
+- `mk/`: what the packages contain besides the program: the launcher for
+  PortMaster, the web page around the game and the Windows manifest.
+- `website/`: the page and the scripts that assemble the site.

@@ -8,7 +8,7 @@
 
 /* The menu of this program, over the picture of the game. */
 
-enum { MENU_WIDTH = 480, MENU_HEIGHT = 360, MENU_DEPTH = 4, SLOT_COUNT = 10 };
+enum { MENU_WIDTH = 480, MENU_HEIGHT = 360, MENU_DEPTH = 4, MENU_LINES = 16, SLOT_COUNT = 10 };
 
 typedef enum { MENU_UP, MENU_DOWN, MENU_LEFT, MENU_RIGHT, MENU_SELECT, MENU_BACK } MenuKey;
 
@@ -49,6 +49,10 @@ MenuAction menu_key(Menu *menu, MenuKey key);
 /* Closes the menu, or shows the error. */
 void menu_done(Menu *menu, const char *error);
 void menu_draw(Menu *menu);
+/* Draws a page of plain lines with the cursor at one of them. With a count
+   of -1 the lines are a message that ends with NULL. */
+void menu_draw_list(Menu *menu, const char *title, const char *const *lines, int count, int at,
+                    const char *hint);
 void menu_slot_path(const Menu *menu, int slot, char *path, size_t size);
 
 #endif

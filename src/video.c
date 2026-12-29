@@ -4,7 +4,7 @@
 
 #include <stdlib.h>
 
-#include <epoxy/gl.h>
+#include "gl.h"
 
 static const char vertex_source[] =
     "#version 330 core\n"
@@ -25,7 +25,13 @@ static const char fragment_source[] =
 static GLuint compile(GLenum type, const char *source)
 {
     GLuint shader = glCreateShader(type);
+#ifdef PAPYRUS_GLES
+    /* The shaders are valid in both languages after the first line. */
+    const char *parts[2] = { "#version 300 es\nprecision highp float;\n", strchr(source, '\n') + 1 };
+    glShaderSource(shader, 2, parts, NULL);
+#else
     glShaderSource(shader, 1, &source, NULL);
+#endif
     glCompileShader(shader);
     GLint ok;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
@@ -61,8 +67,15 @@ unsigned video_program(const char *vertex, const char *fragment)
 bool video_open(Video *v, const char *title, bool wide, int samples)
 {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+#ifdef PAPYRUS_GLES
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+#else
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+#endif
+    /* A web page would show through the picture. */
+    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 0);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
     SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, samples > 0);
     SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, samples);
@@ -71,10 +84,14 @@ bool video_open(Video *v, const char *title, bool wide, int samples)
     if (v->window)
         v->context = SDL_GL_CreateContext(v->window);
     if (!v->context) {
-        SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO, "OpenGL 3.3: %s", SDL_GetError());
+        SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO, "OpenGL: %s", SDL_GetError());
         return false;
     }
+#ifndef __EMSCRIPTEN__ /* The browser sets the pace. */
     SDL_GL_SetSwapInterval(1);
+#endif
+    if (!gl_load())
+        return false;
     v->program = video_program(vertex_source, fragment_source);
     if (!v->program)
         return false;
@@ -123,7 +140,9 @@ void video_begin(Video *v)
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_SCISSOR_TEST);
+#ifndef PAPYRUS_GLES /* Always on. */
     glEnable(GL_MULTISAMPLE);
+#endif
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glViewport(x, y, width, height);

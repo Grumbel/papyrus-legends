@@ -1,0 +1,383 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> -->
+<!-- Emscripten shell. The games are not part of the page: the player picks a
+     ZIP file or a folder, which stays in this browser along with the saves. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Papyrus Legends</title>
+  <style>
+    :root {
+      --ground: #14161a; --panel: #1d2026; --ink: #e8e6e1; --muted: #9a9ca3;
+      --rule: #33373f; --accent: #f2b632; --red: #d8402f;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; height: 100%; background: var(--ground); color: var(--ink);
+      font-family: system-ui, "Segoe UI", sans-serif; line-height: 1.5;
+    }
+    [hidden] { display: none !important; }
+    #start { max-width: 40rem; margin: 0 auto; padding: 2.5rem 1.2rem 3rem; }
+    h1 { font-size: 1.9rem; margin: 0 0 .5rem; letter-spacing: -.01em; }
+    p { margin: 0 0 1rem; }
+    a { color: var(--accent); }
+    .muted { color: var(--muted); font-size: .9rem; }
+    #status { min-height: 1.5em; margin: 1rem 0; }
+    #status.error { color: #ff8d7c; }
+    #progress { height: 4px; background: var(--panel); margin-bottom: 1rem; }
+    #progress > div { height: 100%; width: 0; background: var(--accent); }
+    ul { list-style: none; margin: 1.2rem 0; padding: 0; border-top: 1px solid var(--rule); }
+    li {
+      display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
+      padding: .7rem 0; border-bottom: 1px solid var(--rule);
+    }
+    li strong { flex: 1 1 12rem; }
+    button, .button {
+      font: inherit; font-size: .92rem; color: var(--ink); background: var(--panel);
+      border: 1px solid var(--rule); border-radius: 4px; padding: .4rem .85rem; cursor: pointer;
+      display: inline-block;
+    }
+    button:hover, .button:hover { border-color: var(--accent); }
+    button:focus-visible, .button:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+    button.play { background: var(--accent); border-color: var(--accent); color: #1a1405; font-weight: 650; }
+    button:disabled { opacity: .5; cursor: default; }
+    .button input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+    #stage { display: flex; flex-direction: column; height: 100%; }
+    #slot { flex: 1; min-height: 0; background: #000; }
+    canvas.emscripten {
+      display: block; width: 100% !important; height: 100% !important; outline: none;
+    }
+    #bar { display: flex; gap: .5rem; align-items: center; padding: .4rem .6rem; }
+    #bar span { flex: 1; text-align: right; }
+    #stage:fullscreen #bar { display: none; }
+    kbd { font: inherit; font-size: .85em; border: 1px solid var(--rule); border-radius: 3px; padding: 0 .3em; }
+    @media (max-width: 40rem) { #bar span { display: none; } }
+  </style>
+</head>
+<body>
+  <main id="start">
+    <h1>Papyrus Legends</h1>
+    <p>Runs the DOS versions of IndyCar Racing, IndyCar Racing&nbsp;II, NASCAR Racing and
+      NASCAR Racing&nbsp;2. You need the original game: choose its folder, or a ZIP file with
+      the installed game inside.</p>
+    <div id="status" role="status">Loading…</div>
+    <div id="progress"><div id="progress-bar"></div></div>
+    <div id="picker" hidden>
+      <ul id="games" hidden></ul>
+      <p>
+        <label class="button">Add a ZIP file<input type="file" id="zip" accept=".zip,application/zip"></label>
+        <label class="button">Add a folder<input type="file" id="folder" webkitdirectory></label>
+      </p>
+      <p class="muted">Games, saves and settings stay in this browser; nothing is uploaded. Play with
+        the keyboard or a gamepad. <kbd>F12</kbd> opens the menu with save states and settings.</p>
+    </div>
+    <p class="muted"><a href="../">About and downloads</a></p>
+  </main>
+  <div id="stage" hidden>
+    <div id="slot">
+      <canvas class="emscripten" id="canvas" tabindex="-1"></canvas>
+    </div>
+    <div id="bar">
+      <button type="button" id="menu">Menu</button>
+      <button type="button" id="fullscreen">Full screen</button>
+      <span class="muted">Quit in the menu or in the game to come back here.</span>
+    </div>
+  </div>
+  <script>
+    var byId = function (id) { return document.getElementById(id); };
+    var statusElement = byId('status');
+
+    function show(text, error) {
+      statusElement.textContent = text;
+      statusElement.className = error ? 'error' : '';
+    }
+
+    // The files of the games, one record for each game. The program's own
+    // files are in /data, which Emscripten keeps in a database of its own.
+    var store = {
+      open: function () {
+        return new Promise(function (resolve, reject) {
+          var request = indexedDB.open('papyrus-legends-games', 1);
+          request.onupgradeneeded = function () {
+            request.result.createObjectStore('list', { keyPath: 'id' });
+            request.result.createObjectStore('files');
+          };
+          request.onsuccess = function () { resolve(request.result); };
+          request.onerror = function () { reject(request.error); };
+        });
+      },
+      run: async function (mode, action) {
+        var database = await store.open();
+        try {
+          return await new Promise(function (resolve, reject) {
+            var transaction = database.transaction(['list', 'files'], mode);
+            var request = action(transaction.objectStore('list'), transaction.objectStore('files'));
+            transaction.oncomplete = function () { resolve(request && request.result); };
+            transaction.onerror = transaction.onabort = function () { reject(transaction.error); };
+          });
+        } finally {
+          database.close();
+        }
+      },
+      list: function () { return store.run('readonly', function (list) { return list.getAll(); }); },
+      files: function (id) { return store.run('readonly', function (list, files) { return files.get(id); }); },
+      add: function (game, data) {
+        return store.run('readwrite', function (list, files) { list.put(game); files.put(data, game.id); });
+      },
+      remove: function (id) {
+        return store.run('readwrite', function (list, files) { list.delete(id); files.delete(id); });
+      }
+    };
+
+    // ZIP files. Entries are { path, size, read() }.
+    async function openZip(file) {
+      var view = async function (begin, end) {
+        return new DataView(await file.slice(begin, end).arrayBuffer());
+      };
+      var from = Math.max(0, file.size - 65557), tail = await view(from, file.size), at = tail.byteLength - 22;
+      while (at >= 0 && tail.getUint32(at, true) !== 0x06054b50) --at;
+      if (at < 0) throw new Error('This is not a ZIP file.');
+      var count = tail.getUint16(at + 10, true), size = tail.getUint32(at + 12, true);
+      var start = tail.getUint32(at + 16, true), table = await view(start, start + size);
+      var entries = [], offset = 0;
+      for (var i = 0; i < count; ++i) {
+        if (table.getUint32(offset, true) !== 0x02014b50) throw new Error('The ZIP file is damaged.');
+        var nameLength = table.getUint16(offset + 28, true);
+        var name = new TextDecoder().decode(new Uint8Array(table.buffer, offset + 46, nameLength));
+        entries.push(zipEntry(view, file, name.replace(/\\/g, '/'), {
+          flags: table.getUint16(offset + 8, true), method: table.getUint16(offset + 10, true),
+          packed: table.getUint32(offset + 20, true), size: table.getUint32(offset + 24, true),
+          header: table.getUint32(offset + 42, true)
+        }));
+        offset += 46 + nameLength + table.getUint16(offset + 30, true) + table.getUint16(offset + 32, true);
+      }
+      return entries.filter(function (entry) { return !entry.path.endsWith('/'); });
+    }
+
+    function zipEntry(view, file, path, info) {
+      return { path: path, size: info.size, read: async function () {
+        if (info.flags & 1) throw new Error('The ZIP file is encrypted.');
+        var header = await view(info.header, info.header + 30);
+        var begin = info.header + 30 + header.getUint16(26, true) + header.getUint16(28, true);
+        var data = file.slice(begin, begin + info.packed);
+        if (info.method === 8)
+          data = await new Response(data.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+        else if (info.method !== 0)
+          throw new Error('The ZIP file uses an unsupported compression.');
+        var bytes = new Uint8Array(await data.arrayBuffer());
+        if (bytes.length !== info.size) throw new Error('The ZIP file is damaged.');
+        return bytes;
+      } };
+    }
+
+    // The folders that hold a program we know, and what is in them.
+    function findGames(entries) {
+      var games = [];
+      entries.forEach(function (entry) {
+        var match = /^(.*\/|)(indycar|nascar|nascar2)\.exe$/i.exec(entry.path);
+        if (!match || games.some(function (game) { return game.folder === match[1]; })) return;
+        var files = entries.filter(function (other) { return other.path.startsWith(match[1]); });
+        var has = function (name) {
+          return files.some(function (other) { return other.path.slice(match[1].length).toLowerCase() === name; });
+        };
+        var program = has('nascar2.exe') ? 'nascar2' : match[2].toLowerCase();
+        var second = program === 'indycar' && entry.size > 900000;
+        games.push({
+          folder: match[1], files: files,
+          title: program === 'nascar2' ? 'NASCAR Racing 2' : program === 'nascar' ? 'NASCAR Racing'
+            : second ? 'IndyCar Racing II' : 'IndyCar Racing',
+          id: program + (second ? '-2' : ''),
+          high: second || (program === 'nascar' && has('hcopy.pcx'))
+        });
+      });
+      return games;
+    }
+
+    async function addGames(entries) {
+      var games = findGames(entries);
+      if (!games.length)
+        throw new Error('No INDYCAR.EXE, NASCAR.EXE or NASCAR2.EXE in there. The game has to be installed, not a disk image.');
+      for (var game of games) {
+        var files = [], total = 0;
+        for (var entry of game.files) {
+          show('Reading ' + game.title + ', ' + Math.round(100 * files.length / game.files.length) + '%');
+          var data = await entry.read();
+          total += data.length;
+          files.push({ path: entry.path.slice(game.folder.length), data: data });
+        }
+        show('Storing ' + game.title + ', ' + Math.round(total / 1048576) + ' MB');
+        await store.add({ id: game.id, title: game.title, high: game.high, size: total }, files);
+      }
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+    }
+
+    async function importFrom(action) {
+      byId('picker').inert = true;
+      try {
+        await addGames(await action());
+        await showGames();
+      } catch (error) {
+        console.error(error);
+        show(error.name === 'QuotaExceededError' ? 'The browser has not enough space for this game.' : error.message, true);
+      }
+      byId('picker').inert = false;
+    }
+
+    async function showGames() {
+      var games = await store.list(), list = byId('games');
+      list.textContent = '';
+      list.hidden = !games.length;
+      games.forEach(function (game) {
+        var item = document.createElement('li'), name = document.createElement('strong');
+        name.textContent = game.title;
+        item.append(name);
+        var button = function (text, action, play) {
+          var element = document.createElement('button');
+          element.type = 'button';
+          element.textContent = text;
+          if (play) element.className = 'play';
+          element.onclick = action;
+          item.append(element);
+        };
+        button('Play', function () { play(game, false); }, true);
+        if (game.high) button('Play in 640x480', function () { play(game, true); });
+        button('Remove', async function () { await store.remove(game.id); showGames(); });
+        list.append(item);
+      });
+      byId('picker').hidden = false;
+      byId('progress').hidden = true;
+      show(games.length ? '' : 'Add a game to start.');
+    }
+
+    async function play(game, high) {
+      byId('picker').inert = true;
+      show('Starting ' + game.title + '…');
+      try {
+        var files = await store.files(game.id);
+        files.forEach(function (file) {
+          var path = '/game/' + file.path;
+          FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
+          FS.writeFile(path, file.data, { canOwn: true });
+        });
+      } catch (error) {
+        console.error(error);
+        show('The game cannot be read. Remove it and add it again.', true);
+        byId('picker').inert = false;
+        return;
+      }
+      byId('start').hidden = true;
+      byId('stage').hidden = false;
+      document.title = game.title + ' - Papyrus Legends';
+      byId('canvas').focus();
+      Module.callMain(high ? ['/game', '-h'] : ['/game']);
+    }
+
+    byId('zip').onchange = function (event) {
+      var file = event.target.files[0];
+      if (file) importFrom(function () { return openZip(file); });
+      event.target.value = '';
+    };
+    byId('folder').onchange = function (event) {
+      var files = Array.from(event.target.files);
+      if (files.length) importFrom(async function () {
+        return files.map(function (file) {
+          return { path: file.webkitRelativePath || file.name, size: file.size, read: async function () {
+            return new Uint8Array(await file.arrayBuffer());
+          } };
+        });
+      });
+      event.target.value = '';
+    };
+    byId('menu').onclick = function () {
+      byId('canvas').focus();
+      ['keydown', 'keyup'].forEach(function (type) {
+        window.dispatchEvent(new KeyboardEvent(type, { key: 'F12', code: 'F12', keyCode: 123, bubbles: true, cancelable: true }));
+      });
+    };
+    byId('fullscreen').onclick = function () {
+      byId('stage').requestFullscreen();
+      byId('canvas').focus();
+    };
+    byId('canvas').addEventListener('contextmenu', function (event) { event.preventDefault(); });
+    byId('canvas').addEventListener('webglcontextlost', function (event) {
+      event.preventDefault();
+      alert('The browser lost the 3D graphics. Load the page again.');
+    });
+
+    var Module = {
+      preRun: [function () {
+        ENV.XDG_CONFIG_HOME = '/data/config';
+        ENV.XDG_STATE_HOME = '/data/state';
+        FS.mkdirTree('/data');
+        FS.mount(FS.filesystems.IDBFS, { autoPersist: true }, '/data');
+        addRunDependency('saves');
+        FS.syncfs(true, function (error) {
+          if (error) console.warn('papyrus-legends: loading the saves failed', error);
+          removeRunDependency('saves');
+        });
+      }],
+      onRuntimeInitialized: function () {
+        showGames().catch(function (error) {
+          console.error(error);
+          show('This browser does not allow the page to store games. Is it a private window?', true);
+        });
+      },
+      print: function (text) { console.log(text); },
+      printErr: function (text) { console.error(text); },
+      canvas: byId('canvas'),
+      setStatus: function (text) {
+        var match = /\((\d+(?:\.\d+)?)\/(\d+)\)/.exec(text || '');
+        if (match) byId('progress-bar').style.width = 100 * match[1] / match[2] + '%';
+      },
+      // The program ended. Loading the page again gives the next one a clean start.
+      gameEnded: function (code) {
+        FS.syncfs(false, function (error) {
+          if (error) console.error('papyrus-legends: storing the saves failed', error);
+          if (code) {
+            byId('stage').hidden = true;
+            byId('start').hidden = false;
+            show('The game ended with an error. The JavaScript console has details. Load the page again to go on.', true);
+          } else {
+            location.reload();
+          }
+        });
+      },
+      onAbort: function () {
+        byId('stage').hidden = true;
+        byId('start').hidden = false;
+        show('Something went wrong. The JavaScript console has details.', true);
+      }
+    };
+
+    // Threads need the headers that coi-sw.js adds.
+    function load() {
+      var script = document.createElement('script');
+      script.src = 'papyrus-legends.js';
+      script.onerror = function () { show('The program could not be loaded.', true); };
+      document.body.append(script);
+    }
+    if (window.crossOriginIsolated) {
+      sessionStorage.removeItem('papyrus-legends-reload');
+      load();
+    } else if (!('serviceWorker' in navigator)) {
+      show('This browser cannot run the games here: it has no service workers. Is it a private window?', true);
+    } else if (sessionStorage.getItem('papyrus-legends-reload')) {
+      sessionStorage.removeItem('papyrus-legends-reload');
+      show('This browser does not support shared memory, which the games need.', true);
+    } else {
+      navigator.serviceWorker.register('coi-sw.js').then(function () {
+        return navigator.serviceWorker.ready;
+      }).then(function () {
+        sessionStorage.setItem('papyrus-legends-reload', '1');
+        location.reload();
+      }).catch(function (error) {
+        console.error(error);
+        show('This browser cannot run the games here: ' + error.message, true);
+      });
+    }
+  </script>
+  <!-- Emscripten wants to put its script here, but load() does that.
+  {{{ SCRIPT }}} -->
+</body>
+</html>

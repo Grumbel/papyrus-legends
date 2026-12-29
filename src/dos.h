@@ -42,9 +42,9 @@ void dos_interrupt(Dos *dos, Machine *m, Registers *r);
    change, if one that was open does not exist any more. */
 bool dos_state(Dos *dos, State *state);
 
-/* Creates $variable/name, or $HOME/fallback/name.
+/* Creates the directory with this name in platform_user_base.
    The caller frees the path. */
-char *dos_user_directory(const char *variable, const char *fallback, const char *name);
+char *dos_user_directory(const char *variable, const char *fallback, bool roaming, const char *name);
 bool dos_make_directories(char *path);
 
 #endif

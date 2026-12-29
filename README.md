@@ -1,8 +1,10 @@
 # Papyrus Legends
 
 Papyrus Legends is an SDL3 host that runs the DOS releases of four games by
-Papyrus on Linux: IndyCar Racing (1993), NASCAR Racing (1994), IndyCar
-Racing II (1995) and NASCAR Racing 2 (1996).
+Papyrus: IndyCar Racing (1993), NASCAR Racing (1994), IndyCar Racing II
+(1995) and NASCAR Racing 2 (1996). It runs on Linux, Windows, the R36S
+handheld and in web browsers; <https://papyrus-legends.github.io> has
+downloads and the browser edition.
 Unicorn runs the original 32-bit code while the host provides the DOS,
 DPMI, VGA, VESA, keyboard, mouse, joystick, timer, Sound Blaster and OPL
 services it needs.
@@ -26,6 +28,10 @@ nix run . -- /path/to/NASCAR
 nix run . -- /path/to/NASCAR2
 nix run . -- --help
 ```
+
+Without a directory, it looks for games in the current directory, next to
+the program and in the folders below. With several it asks which one to
+play.
 
 `-h` after the directory is an option of IndyCar Racing II and NASCAR
 Racing: 640x480 instead of 320x200. NASCAR Racing ends at once if its files
@@ -90,6 +96,42 @@ information boxes are on the dashboard, as in the original.
 See [Controls](docs/CONTROLS.md) and the
 [reverse-engineering notes](docs/REVERSE_ENGINEERING.md).
 
+## Other platforms
+
+| Output of the flake | |
+| --- | --- |
+| `papyrus-legends-win64`, `-win64-zip` | Windows, built with MinGW. `nix run .#papyrus-legends-win64 -- GAME_DIRECTORY` runs it under Wine. |
+| `papyrus-legends-r36s-portmaster`, `-portmaster-zip` | A PortMaster port for the R36S and similar handhelds with ArkOS, see [its README](mk/r36s/README.md). |
+| `papyrus-legends-wasm` | A web page. `nix run .#papyrus-legends-wasm` serves and opens it. |
+| `site` | The website with all of these. `nix run .#site-serve` serves it. |
+
+They need an x86_64 Linux to build on. `nix flake check` builds everything.
+The R36S and browsers draw with OpenGL ES 3.0 and have no VR. Unicorn does
+not run in browsers, so that build has an interpreter for the processor
+(`src/interpreter.c`), which is slower.
+
+On Windows the settings are in `%APPDATA%\papyrus-legends`, and all other
+files in `%LOCALAPPDATA%\papyrus-legends`. The browser edition keeps the
+games and all files in the browser's storage for the site.
+
+`CMakeLists.txt` lists the options for builds without Nix, which need
+SDL3, Unicorn, zlib, the OpenXR loader and the sources of
+[Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3).
+
+## Website
+
+`website/` has the page and the scripts that put the site together.
+On each push to master, `.github/workflows/artifacts.yml` builds the three
+downloads and puts them on the release `continuous`. The repository
+[papyrus-legends.github.io](https://github.com/papyrus-legends/papyrus-legends.github.io)
+then runs `nix run github:papyrus-legends/papyrus-legends#site-from-release`
+and deploys the result. A download whose build fails stays at its previous
+version.
+
+This repository needs the secret `SITE_DISPATCH_TOKEN`, a fine-grained token
+for papyrus-legends.github.io with "Actions: read and write", to start that.
+Without it the site is updated nightly.
+
 ## Not supported
 
 - Races over a modem, null-modem cable or network.
@@ -117,6 +159,10 @@ SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy nix run . -- --script /tmp/test.
 `--vr-sim` draws for a headset without having one, and the window shows
 the left eye. `PAPYRUS_VR_LOOK=YAW,PITCH,RIGHT,UP,BACK` moves that headset, in
 degrees and metres.
+
+`nix develop -c tests/cpu.sh` compares the interpreter with Unicorn, one
+random instruction at a time. `-DPAPYRUS_INTERPRETER=ON` and
+`-DPAPYRUS_GLES=ON` build what the browsers use for Linux.
 
 `PAPYRUS_TRACE=1` logs DOS calls. `PAPYRUS_WATCH=ADDRESS,...` logs when
 instructions at the given image addresses run and when memory there is

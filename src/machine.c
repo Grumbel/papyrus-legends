@@ -3,7 +3,8 @@
 #include "machine.h"
 
 #include <stdio.h>
-#include <sys/mman.h>
+
+#include "platform.h"
 
 static const int register_ids[] = {
     UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX,
@@ -166,17 +167,16 @@ bool memory_resize(Machine *m, uint32_t address, uint32_t size, uint32_t end)
 
 bool machine_init(Machine *m, const char *program, const char *arguments)
 {
-    m->memory = mmap(NULL, MEMORY_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (m->memory == MAP_FAILED) {
-        m->memory = NULL;
-        perror("papyrus-legends: guest memory");
+    m->memory = platform_allocate(MEMORY_SIZE);
+    if (!m->memory) {
+        fprintf(stderr, "papyrus-legends: not enough memory for the guest\n");
         return false;
     }
     uc_err error = uc_open(UC_ARCH_X86, UC_MODE_32, &m->uc);
     if (!error)
         error = uc_mem_map_ptr(m->uc, 0, MEMORY_SIZE, UC_PROT_ALL, m->memory);
     if (error) {
-        fprintf(stderr, "papyrus-legends: Unicorn: %s\n", uc_strerror(error));
+        fprintf(stderr, "papyrus-legends: CPU: %s\n", uc_strerror(error));
         return false;
     }
 
@@ -238,7 +238,7 @@ void machine_close(Machine *m)
     if (m->uc)
         uc_close(m->uc);
     if (m->memory)
-        munmap(m->memory, MEMORY_SIZE);
+        platform_free(m->memory, MEMORY_SIZE);
 }
 
 static void set_pair(uint32_t *high, uint32_t *low, uint32_t value)

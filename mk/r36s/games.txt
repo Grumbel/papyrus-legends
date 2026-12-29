@@ -1,0 +1,7 @@
+Copy the folder of each game here, with INDYCAR.EXE, NASCAR.EXE or
+NASCAR2.EXE and all of its files in it, for example:
+
+  games/indycar/INDYCAR.EXE
+  games/icr2/INDYCAR.EXE
+  games/nascar/NASCAR.EXE
+  games/nascar2/NASCAR2.EXE

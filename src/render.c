@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include <stdlib.h>
 
-#include <epoxy/gl.h>
+#include "gl.h"
 
 #include "game.h"
 
@@ -295,7 +295,7 @@ static unsigned get_texture(Renderer *r, const SceneCapture *c, int index)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, t->repeat_v ? GL_REPEAT : GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        if (epoxy_has_gl_extension("GL_EXT_texture_filter_anisotropic"))
+        if (SDL_GL_ExtensionSupported("GL_EXT_texture_filter_anisotropic"))
             glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 8);
     }
     r->palettes[index] = r->palette;

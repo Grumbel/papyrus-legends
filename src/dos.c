@@ -10,8 +10,11 @@
 #include <stdlib.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "platform.h"
 
 enum {
     HANDLE_FREE = -1,
@@ -28,7 +31,7 @@ enum {
 bool dos_make_directories(char *path)
 {
     for (char *end = path + 1; *end; ++end) {
-        if (*end != '/')
+        if (*end != '/' || end[-1] == ':') /* A drive on Windows. */
             continue;
         *end = '\0';
         int result = mkdir(path, 0700);
@@ -39,20 +42,12 @@ bool dos_make_directories(char *path)
     return mkdir(path, 0700) == 0 || errno == EEXIST;
 }
 
-char *dos_user_directory(const char *variable, const char *fallback, const char *name)
+char *dos_user_directory(const char *variable, const char *fallback, bool roaming, const char *name)
 {
-    const char *base = getenv(variable);
-    if (base && *base == '/') {
-        fallback = "";
-    } else {
-        base = getenv("HOME");
-        if (!base || *base != '/') {
-            fprintf(stderr, "papyrus-legends: neither %s nor HOME is an absolute path\n", variable);
-            return NULL;
-        }
-    }
-    char *path;
-    if (asprintf(&path, "%s%s/%s", base, fallback, name) < 0)
+    char *base = platform_user_base(variable, fallback, roaming), *path;
+    int length = base ? asprintf(&path, "%s/%s", base, name) : -1;
+    free(base);
+    if (length < 0)
         return NULL;
     if (!dos_make_directories(path)) {
         fprintf(stderr, "papyrus-legends: %s: %s\n", path, strerror(errno));
@@ -344,8 +339,10 @@ static void find_in(Dos *dos, const char *root, const char *directory, const cha
     struct dirent *entry;
     while ((entry = readdir(stream)) && dos->match_count < DOS_MATCHES) {
         struct stat info;
+        char full[PATH_MAX];
         if (!is_short_name(entry->d_name) || !matches(pattern, entry->d_name) ||
-            fstatat(dirfd(stream), entry->d_name, &info, 0) < 0)
+            snprintf(full, sizeof full, "%s/%s", path, entry->d_name) >= (int)sizeof full ||
+            stat(full, &info) < 0)
             continue;
         bool folder = S_ISDIR(info.st_mode);
         if (folder && !(attributes & 0x10))
@@ -492,12 +489,13 @@ void dos_interrupt(Dos *dos, Machine *m, Registers *r)
         break;
     }
     case 0x2c: {
-        struct timespec now;
+        struct timeval now;
         struct tm local;
-        clock_gettime(CLOCK_REALTIME, &now);
-        localtime_r(&now.tv_sec, &local);
+        gettimeofday(&now, NULL);
+        time_t seconds = now.tv_sec;
+        localtime_r(&seconds, &local);
         set_low(&r->ecx, (uint32_t)local.tm_hour << 8 | (uint32_t)local.tm_min);
-        set_low(&r->edx, (uint32_t)local.tm_sec << 8 | (uint32_t)(now.tv_nsec / 10000000));
+        set_low(&r->edx, (uint32_t)local.tm_sec << 8 | (uint32_t)(now.tv_usec / 10000));
         break;
     }
     case 0x2f:

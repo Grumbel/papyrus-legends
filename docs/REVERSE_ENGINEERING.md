@@ -246,6 +246,16 @@ hook on the instruction at 12918h, which makes Unicorn store the flags.
 Leaving `uc_emu_start` costs about 10 µs, so the host stops the CPU only
 to deliver an interrupt.
 
+The browser build has an interpreter instead (`src/interpreter.c`). It has the
+subset of Unicorn's functions that this program uses, keeps the FPU's numbers
+in 64 instead of 80 bits, and calls block hooks every 128 blocks only.
+
+IndyCar Racing II (10502h) and NASCAR Racing (1016Fh) time `REP` copies
+to the screen with the PIT, and divide by the ticks. A copy that takes less
+than one tick ends the game with a divide error. That is why the interpreter
+does not turn string instructions into `memcpy`, and why `pit_count` in
+`main.c` advances between two looks at a clock that stands still.
+
 ## IndyCar Racing II
 
 `INDYCAR.EXE` 1.0.1 has 1142371 bytes and prints 1.0.0. Its code is at

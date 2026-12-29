@@ -3,6 +3,8 @@
 
 #include "settings.h"
 
+#include "platform.h"
+
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>

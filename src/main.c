@@ -2,7 +2,6 @@
 #define _GNU_SOURCE
 
 #include <ctype.h>
-#include <dirent.h>
 #include <getopt.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +9,10 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #include "display.h"
 #include "dos.h"
@@ -19,6 +22,8 @@
 #include "machine.h"
 #include "menu.h"
 #include "pad.h"
+#include "picker.h"
+#include "platform.h"
 #include "scene.h"
 #include "settings.h"
 #include "sound.h"
@@ -33,7 +38,7 @@ enum {
     IRQ_SOUND = 7,
     PIT_HZ = 1193182,
     FRAME_NS = 1000000000 / 70,
-    CLOCK_INTERVAL = 128, /* Basic blocks between looks at the host clock. */
+    CLOCK_INTERVAL = 128 / CPU_BLOCKS_PER_HOOK, /* Between looks at the host clock. */
     MAX_STEPS = 256,
     MAX_EVENTS = 256,
     WATCH_LIMIT = 1000,
@@ -80,6 +85,7 @@ typedef struct {
     uint8_t pit_control, pit_low;
     bool pit_high_next, pit_latched;
     uint16_t pit_latch;
+    uint64_t pit_read, pit_ticks; /* Clock and count at the last look. */
     uint64_t pit_start, pit_next;
 
     uint8_t dac[768];
@@ -259,11 +265,21 @@ static void pit_reload(Host *h, uint32_t divisor)
     h->pit_divisor = divisor ? divisor : 65536;
     h->pit_start = SDL_GetTicksNS() - h->start;
     h->pit_next = h->pit_start + pit_period(h);
+    h->pit_read = h->pit_ticks = 0;
 }
 
-static uint16_t pit_count(const Host *h)
+static uint16_t pit_count(Host *h)
 {
-    uint64_t ticks = (SDL_GetTicksNS() - h->start - h->pit_start) * PIT_HZ / 1000000000;
+    /* The clocks of browsers stand still for 5 to 20 us, in which the later
+       games finish their speed test, and then they divide by zero. */
+    enum { STEP = 16, STEPS_END = 23 };
+    uint64_t now = SDL_GetTicksNS() - h->start - h->pit_start;
+    uint64_t ticks = now * PIT_HZ / 1000000000;
+    if (now == h->pit_read)
+        ticks = SDL_min(h->pit_ticks + STEP, ticks + STEPS_END);
+    ticks = SDL_max(ticks, h->pit_ticks);
+    h->pit_read = now;
+    h->pit_ticks = ticks;
     /* Mode 3 counts down by two. */
     if ((h->pit_control >> 1 & 3) == 3)
         ticks *= 2;
@@ -426,7 +442,7 @@ static void run_steps(Host *h)
         const Step *step = &h->steps[h->step_next++];
         switch (step->type) {
         case STEP_KEY_DOWN:
-        case STEP_KEY_UP:
+        case STEP_KEY_UP: {
             /* Through the window, which has keys of its own. */
             bool down = step->type == STEP_KEY_DOWN;
             SDL_PushEvent(&(SDL_Event){ .key = {
@@ -435,6 +451,7 @@ static void run_steps(Host *h)
                 .down = down,
             } });
             break;
+        }
         case STEP_SHOT:
             save_shot(h, step->path);
             break;
@@ -676,6 +693,7 @@ static void wait_for_menu(Host *h, uint32_t *eip)
     SDL_UnlockMutex(h->lock);
     /* The guest's clock goes on where it was. */
     h->start = SDL_GetTicksNS() - h->now;
+    h->pit_read = h->pit_ticks = 0;
     sound_pause(h->sound, false);
     pad_refresh(&h->pad);
 }
@@ -759,6 +777,7 @@ static void add_watches(Host *h, const char *list)
     }
 }
 
+#ifndef PAPYRUS_INTERPRETER
 static void on_flag_sync(uc_engine *uc, uint64_t address, uint32_t size, void *user)
 {
     (void)uc;
@@ -785,6 +804,7 @@ static void work_around_loope(Host *h, uint32_t end)
     uc_hook hook;
     uc_hook_add(h->machine.uc, &hook, UC_HOOK_CODE, (void *)on_flag_sync, NULL, address, address);
 }
+#endif
 
 static void on_controls(uc_engine *uc, uint64_t address, uint32_t size, void *user)
 {
@@ -1008,6 +1028,8 @@ typedef struct {
     bool held[SDL_SCANCODE_COUNT]; /* Keys that the game knows of. */
     int stick; /* The menu direction of the gamepad's stick. */
     uint32_t picture[STATE_PICTURE_WIDTH * STATE_PICTURE_HEIGHT];
+    unsigned pictures; /* Drawn. */
+    SDL_Thread *thread;
 } Window;
 
 static void send_event(Host *h, const SDL_Event *event)
@@ -1276,90 +1298,104 @@ static void window_event(Window *w, SDL_Event *event)
     send_event(h, event);
 }
 
-/* Returns the number of pictures. */
-static unsigned show(Window *w)
+/* One turn of the main loop. */
+static void show_picture(Window *w)
 {
     Host *h = w->host;
     Display *d = w->display;
-    unsigned pictures = 0;
-    while (!SDL_GetAtomicInt(&h->quit)) {
-        SDL_Event event;
-        while (SDL_PollEvent(&event))
-            window_event(w, &event);
-        finish_request(w);
-        /* Read the wish first, so that the picture is at least as new. */
-        SDL_LockMutex(h->lock);
-        bool shot = h->shot_wanted;
-        SDL_UnlockMutex(h->lock);
-        uint64_t start = SDL_GetTicksNS();
-        if (display_draw(d, &h->capture, w->menu.depth ? &w->menu : NULL)) {
-            if (shot) {
-                if (!display_save(d, &h->capture, h->shot))
-                    fprintf(stderr, "papyrus-legends: %s: %s\n", h->shot, SDL_GetError());
-                SDL_LockMutex(h->lock);
-                h->shot_wanted = false;
-                SDL_SignalCondition(h->shot_saved);
-                SDL_UnlockMutex(h->lock);
-            }
-            if (w->opening)
-                show_menu(w);
-            display_end(d);
+    SDL_Event event;
+    while (SDL_PollEvent(&event))
+        window_event(w, &event);
+    finish_request(w);
+    /* Read the wish first, so that the picture is at least as new. */
+    SDL_LockMutex(h->lock);
+    bool shot = h->shot_wanted;
+    SDL_UnlockMutex(h->lock);
+    uint64_t start = SDL_GetTicksNS();
+    if (display_draw(d, &h->capture, w->menu.depth ? &w->menu : NULL)) {
+        if (shot) {
+            if (!display_save(d, &h->capture, h->shot))
+                fprintf(stderr, "papyrus-legends: %s: %s\n", h->shot, SDL_GetError());
+            SDL_LockMutex(h->lock);
+            h->shot_wanted = false;
+            SDL_SignalCondition(h->shot_saved);
+            SDL_UnlockMutex(h->lock);
         }
-        if (d->vr && vr_exit_requested(d->vr))
-            SDL_SetAtomicInt(&h->quit, 1);
-        /* Without vertical sync, limit the rate. */
-        uint64_t used = SDL_GetTicksNS() - start;
-        if (used < 4000000)
-            SDL_DelayNS(4000000 - used);
-        ++pictures;
+        if (w->opening)
+            show_menu(w);
+        display_end(d);
     }
-    return pictures;
+    if (d->vr && vr_exit_requested(d->vr))
+        SDL_SetAtomicInt(&h->quit, 1);
+#ifdef __EMSCRIPTEN__
+    (void)start;
+#else
+    /* Without vertical sync, limit the rate. */
+    uint64_t used = SDL_GetTicksNS() - start;
+    if (used < 4000000)
+        SDL_DelayNS(4000000 - used);
+#endif
+    ++w->pictures;
 }
 
 static void usage(void)
 {
     puts("Run the DOS version of IndyCar Racing, IndyCar Racing II, NASCAR Racing or\n"
-         "NASCAR Racing 2 on Linux.\n\n"
-         "Usage: papyrus-legends [OPTIONS] GAME_DIRECTORY|GAME.EXE [DOS_ARGUMENTS...]\n\n"
+         "NASCAR Racing 2.\n\n"
+         "Usage: papyrus-legends [OPTIONS] [GAME_DIRECTORY|GAME.EXE [DOS_ARGUMENTS...]]\n\n"
+         "Without a game, look for games in the current directory and next to the program.\n\n"
          "  --fullscreen    Start in fullscreen mode.\n"
          "  --mute          Run without sound.\n"
          "  --software      Draw the 3D views like the original.\n"
          "  --vr            Show the game in a headset through OpenXR.\n"
          "  --vr-sim        Draw like for a headset, without one.\n"
          "  --script FILE   Press keys and save screenshots at set times.\n"
+         "  --version       Show the version and exit.\n"
          "  -h, --help      Show this help and exit.\n\n"
          "F12 opens a menu with save states and settings.\n\n"
+         
+#ifdef _WIN32
+         "Settings are kept in %APPDATA%\\papyrus-legends, in indycar-racing,\n"
+         "indycar-racing-2, nascar-racing or nascar-racing-2. Other files that the game\n"
+         "writes are in %LOCALAPPDATA%\\papyrus-legends. "
+#else
          "Settings are kept in $XDG_CONFIG_HOME, in indycar-racing, indycar-racing-2,\n"
          "nascar-racing or nascar-racing-2. Other files that the game writes are in\n"
-         "$XDG_STATE_HOME. The game directory is never changed. PAPYRUS_TRACE=1 logs DOS calls.");
+         "$XDG_STATE_HOME. "
+#endif
+         "The game directory is never changed. PAPYRUS_TRACE=1 logs DOS calls.");
 }
 
-/* The game in a directory, whatever the case of its name. */
-static char *find_program(const char *directory)
+#ifdef __EMSCRIPTEN__
+EM_JS(void, game_ended, (int code), { Module.gameEnded(code); })
+
+static void browser_turn(void *user)
 {
-    static const char *const names[] = { "INDYCAR.EXE", "NASCAR2.EXE", "NASCAR.EXE" };
-    char *program = NULL;
-    DIR *entries = opendir(directory);
-    for (size_t i = 0; entries && i < SDL_arraysize(names) && !program; ++i) {
-        rewinddir(entries);
-        for (struct dirent *entry; !program && (entry = readdir(entries));)
-            if (!strcasecmp(entry->d_name, names[i]))
-                SDL_asprintf(&program, "%s/%s", directory, entry->d_name);
+    Window *w = user;
+    if (!SDL_GetAtomicInt(&w->host->quit)) {
+        show_picture(w);
+        return;
     }
-    if (entries)
-        closedir(entries);
-    return program;
+    emscripten_cancel_main_loop();
+    int ok = 0;
+    SDL_WaitThread(w->thread, &ok);
+    sound_close(w->host->sound);
+    dos_close(&w->host->dos);
+    game_ended(ok ? w->host->machine.exit_code : 1);
 }
+#endif
 
 int main(int argc, char **argv)
 {
-    enum { OPTION_MUTE = 256, OPTION_SCRIPT, OPTION_FULLSCREEN, OPTION_SOFTWARE, OPTION_VR, OPTION_VR_SIM };
+    enum { OPTION_MUTE = 256, OPTION_SCRIPT, OPTION_FULLSCREEN, OPTION_SOFTWARE, OPTION_VR, OPTION_VR_SIM,
+           OPTION_VERSION };
     static const struct option options[] = {
         { "fullscreen", no_argument, NULL, OPTION_FULLSCREEN },
         { "help", no_argument, NULL, 'h' },
         { "mute", no_argument, NULL, OPTION_MUTE },
         { "script", required_argument, NULL, OPTION_SCRIPT },
         { "software", no_argument, NULL, OPTION_SOFTWARE },
+        { "version", no_argument, NULL, OPTION_VERSION },
         { "vr", no_argument, NULL, OPTION_VR },
         { "vr-sim", no_argument, NULL, OPTION_VR_SIM },
         { 0 },
@@ -1371,6 +1407,7 @@ int main(int argc, char **argv)
     while ((option = getopt_long(argc, argv, "+h", options, NULL)) != -1) {
         switch (option) {
         case 'h': usage(); return 0;
+        case OPTION_VERSION: puts("papyrus-legends " PAPYRUS_VERSION); return 0;
         case OPTION_MUTE: mute = true; break;
         case OPTION_SCRIPT: script = optarg; break;
         case OPTION_VR: vr = VR_HEADSET; break;
@@ -1380,21 +1417,21 @@ int main(int argc, char **argv)
         default: return 2;
         }
     }
-    if (optind >= argc) {
-        usage();
-        return 2;
-    }
 
     /* Accept the executable or its directory. */
-    char *directory = strdup(argv[optind]);
+    bool high = false;
+    char *directory = optind < argc ? SDL_strdup(argv[optind]) : picker_choose(&high, fullscreen);
+    if (!directory)
+        return optind < argc;
+    platform_slashes(directory);
     char *program = NULL;
     struct stat info;
-    if (!directory || stat(directory, &info) < 0) {
-        perror(argv[optind]);
+    if (stat(directory, &info) < 0) {
+        perror(directory);
         return 1;
     }
     if (S_ISDIR(info.st_mode)) {
-        program = find_program(directory);
+        program = picker_program(directory);
         if (!program) {
             fprintf(stderr, "papyrus-legends: no INDYCAR.EXE, NASCAR.EXE or NASCAR2.EXE in %s\n", directory);
             return 1;
@@ -1411,6 +1448,8 @@ int main(int argc, char **argv)
     }
 
     char arguments[127] = "";
+    if (high)
+        strcpy(arguments, " -h");
     for (int i = optind + 1; i < argc; ++i) {
         size_t used = strlen(arguments);
         snprintf(arguments + used, sizeof arguments - used, " %s", argv[i]);
@@ -1428,8 +1467,8 @@ int main(int argc, char **argv)
     h->known = game != NULL;
     const char *title = h->known ? game->title : "IndyCar Racing";
     const char *name = h->known ? game->directory : "indycar-racing";
-    char *config = dos_user_directory("XDG_CONFIG_HOME", "/.config", name);
-    char *state = dos_user_directory("XDG_STATE_HOME", "/.local/state", name);
+    char *config = dos_user_directory("XDG_CONFIG_HOME", "/.config", true, name);
+    char *state = dos_user_directory("XDG_STATE_HOME", "/.local/state", false, name);
     if (!config || !state || !dos_init(&h->dos, directory, config, state) || !add_hooks(h))
         return 1;
     h->program = state_checksum(file, size);
@@ -1442,7 +1481,7 @@ int main(int argc, char **argv)
     h->machine.extended_start = (image.end + 0xffff) & ~0xffffu;
     uc_reg_write(h->machine.uc, UC_X86_REG_ESP, &image.stack);
 
-    SDL_SetAppMetadata(title, "0.1.0", name);
+    SDL_SetAppMetadata(title, PAPYRUS_VERSION, name);
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "papyrus-legends: SDL: %s\n", SDL_GetError());
         return 1;
@@ -1491,7 +1530,9 @@ int main(int argc, char **argv)
     if (!h->sound)
         return 1;
 
+#ifndef PAPYRUS_INTERPRETER
     work_around_loope(h, image.end);
+#endif
     add_game_hooks(h);
     add_watches(h, getenv("PAPYRUS_WATCH"));
     h->countdown = CLOCK_INTERVAL;
@@ -1503,16 +1544,20 @@ int main(int argc, char **argv)
     w->menu.settings = &w->settings;
     w->menu.vr = vr != VR_OFF;
     w->menu.opengl = h->known && game_has_3d() && d->has_renderer;
-    SDL_Thread *thread = SDL_CreateThread(emulate, "emulator", h);
-    if (!thread)
+    w->thread = SDL_CreateThread(emulate, "emulator", h);
+    if (!w->thread)
         return 1;
-    unsigned pictures = show(w);
+#ifdef __EMSCRIPTEN__
+    /* Does not return. The page is loaded again for another game. */
+    emscripten_set_main_loop_arg(browser_turn, w, 0, true);
+#endif
+    while (!SDL_GetAtomicInt(&h->quit))
+        show_picture(w);
     int ok = 0;
-    SDL_WaitThread(thread, &ok);
-
+    SDL_WaitThread(w->thread, &ok);
     if (h->machine.trace)
         fprintf(stderr, "%u frames, %u pictures, %d textures in %.1f s\n", h->flips,
-                pictures, h->capture.texture_count, (double)h->now / 1e9);
+                w->pictures, h->capture.texture_count, (double)h->now / 1e9);
     pad_close(&h->pad);
     sound_close(h->sound);
     dos_close(&h->dos);
@@ -1524,7 +1569,7 @@ int main(int argc, char **argv)
     SDL_free(w->menu.directory);
     free(config);
     free(state);
-    free(directory);
+    SDL_free(directory);
     SDL_free(program);
     return ok ? h->machine.exit_code : 1;
 }
