@@ -66,6 +66,9 @@ typedef struct {
     SDL_Joystick *virtual_pad;
     uint64_t last_controls, last_flip;
     unsigned flips;
+    SDL_AtomicInt slowest; /* Microseconds between two flips, for PAPYRUS_STATS. */
+    uint64_t flip_clock;
+    bool stats;
     bool known;
     Sound *sound;
 
@@ -827,6 +830,14 @@ static void on_flipped(uc_engine *uc, uint64_t address, uint32_t size, void *use
     (void)size;
     Host *h = user;
     publish(h, true);
+    /* The clock of the devices is only as new as their last turn. */
+    uint64_t now = SDL_GetTicksNS() - h->start;
+    if (h->stats) {
+        int took = (int)((now - h->flip_clock) / 1000);
+        if (h->flip_clock && took > SDL_GetAtomicInt(&h->slowest))
+            SDL_SetAtomicInt(&h->slowest, took);
+        h->flip_clock = now;
+    }
     h->last_flip = h->now;
     ++h->flips;
 }
@@ -1030,6 +1041,8 @@ typedef struct {
     int stick; /* The menu direction of the gamepad's stick. */
     uint32_t picture[STATE_PICTURE_WIDTH * STATE_PICTURE_HEIGHT];
     unsigned pictures; /* Drawn. */
+    uint64_t stats_time; /* PAPYRUS_STATS=1 logs the speed each second. */
+    unsigned stats_pictures, stats_flips;
     SDL_Thread *thread;
 } Window;
 
@@ -1299,6 +1312,24 @@ static void window_event(Window *w, SDL_Event *event)
     send_event(h, event);
 }
 
+static void show_stats(Window *w)
+{
+    Host *h = w->host;
+    uint64_t now = SDL_GetTicksNS();
+    if (now - w->stats_time < 1000000000)
+        return;
+    double seconds = (double)(now - w->stats_time) / 1e9;
+    unsigned flips = h->flips;
+    if (w->stats_time)
+        fprintf(stderr, "stats: %6.1f s, game %5.1f frames/s, slowest %5.1f ms, window %5.1f pictures/s\n",
+                (double)(now - h->script_start) / 1e9, (flips - w->stats_flips) / seconds,
+                SDL_GetAtomicInt(&h->slowest) / 1e3, (w->pictures - w->stats_pictures) / seconds);
+    SDL_SetAtomicInt(&h->slowest, 0);
+    w->stats_time = now;
+    w->stats_flips = flips;
+    w->stats_pictures = w->pictures;
+}
+
 /* One turn of the main loop. */
 static void show_picture(Window *w)
 {
@@ -1337,6 +1368,8 @@ static void show_picture(Window *w)
         SDL_DelayNS(4000000 - used);
 #endif
     ++w->pictures;
+    if (h->stats)
+        show_stats(w);
 }
 
 static void usage(void)
@@ -1475,6 +1508,7 @@ int main(int argc, char **argv)
     h->program = state_checksum(file, size);
     free(file);
     h->machine.trace = getenv("PAPYRUS_TRACE") != NULL;
+    h->stats = getenv("PAPYRUS_STATS") != NULL;
     int changed = getenv("PAPYRUS_NO_UNPATCH") ? 0 : unpatch_code(&h->machine, &image, &image.end);
     if (h->machine.trace)
         fprintf(stderr, "rewrote %d self-modified instructions\n", changed);
