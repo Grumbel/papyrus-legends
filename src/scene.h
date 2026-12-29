@@ -54,6 +54,8 @@ typedef struct {
     int texture; /* Or -1 for a flat color. */
     uint8_t color;
     bool sprite;
+    int piece; /* A node of the mesh, or 0. Its only vertex has the scale of sprites. */
+    int spot;  /* Of the mesh, where this is drawn, or 0. */
     bool wheel; /* Of the player, if the car is not drawn. */
     bool opening; /* The black cover of the player's cockpit. */
 } SceneItem;
@@ -93,6 +95,8 @@ typedef struct {
     int track_ahead, track_behind, track_near;
     bool along;
 
+    const struct Mesh *mesh; /* Of the track, or NULL. */
+
     int car; /* Node or -1. */
     int car_item_count, node_count, link_count;
     int car_item_space, node_space, link_space;
@@ -101,7 +105,7 @@ typedef struct {
     int *links;
 } Scene;
 
-typedef struct {
+typedef struct SceneCapture {
     Machine *machine;
     bool active; /* The game is patched. */
     bool wanted;
@@ -130,6 +134,12 @@ typedef struct {
     uint32_t segment_view;
     int segment;
     uint32_t segment_views[MAX_SEGMENTS];
+
+    /* The track. */
+    struct Mesh *mesh, *meshes[8];
+    bool mesh_known; /* It is that of the current track. */
+    uint32_t mesh_detail;
+    int piece, spot; /* What the game draws now. */
 } SceneCapture;
 
 bool scene_open(SceneCapture *c, Machine *m);
@@ -137,6 +147,8 @@ void scene_close(SceneCapture *c);
 
 /* Emulator side. */
 void scene_enable(SceneCapture *c, bool enable);
+/* The game has read a file, so it can have another track. */
+void scene_files_read(SceneCapture *c);
 /* After guest memory was replaced. */
 void scene_reload(SceneCapture *c);
 /* Return whether the port belongs to the patches. */
@@ -160,11 +172,15 @@ int scene_add_node(SceneCapture *c, const SceneNode *node);
 void scene_add_link(SceneCapture *c, int node);
 int scene_add_car_polygon(SceneCapture *c, uint32_t address, int matrix, uint32_t texture, uint8_t color);
 Transform scene_view_base(const Machine *m);
+/* For mesh.c. Copies a picture and returns its texture or -1. */
+int scene_add_picture(SceneCapture *c, uint32_t address, bool sprite, bool repeat);
 
 /* Renderer side. Moves to the newest scene. c->previous may be NULL. */
 bool scene_take(SceneCapture *c);
 
 Transform transform_multiply(const Transform *a, const Transform *b);
 Transform transform_inverse(const Transform *t);
+/* That of the display lists for objects. Angles use all 32 bits for a full turn. */
+Transform transform_pose(double x, double y, double z, uint32_t yaw, uint32_t pitch, uint32_t roll);
 
 #endif

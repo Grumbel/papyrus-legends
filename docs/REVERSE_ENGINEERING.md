@@ -164,6 +164,19 @@ moves to F9400h. The host remembers where the lists begin. The game draws what
 is ahead first and then what is behind; the renderer swaps them for an eye
 that looks ahead.
 
+#### The track as a mesh
+
+The display lists of a track never change while racing, and have at most some
+20000 vertices. `mesh.c` reads them once, after the game has read files. The
+game draws the pieces of the track through a routine of its own (3FD94h,
+77CD4h in IndyCar Racing II, 17F84h in NASCAR Racing), which nothing else
+uses. The host notes the address of the piece and replaces its list with one
+that only has the operations 12, where the game draws cars and other objects.
+What it draws there belongs to that spot. The renderer walks the BSP trees for
+each eye, leaves out what is not in view, and draws the objects at their
+spots, so the order is that of the game and needs no depth buffer.
+NASCAR Racing 2 has no display lists and is captured as before.
+
 ### The other cars
 
 For each frame the games copy the cars next to the camera into a list, going

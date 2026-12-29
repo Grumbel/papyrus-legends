@@ -21,6 +21,9 @@ typedef enum {
     GAME_DRAW_SPRITE,
     GAME_DRAW_COLORED_SPRITE,
 
+    GAME_DRAW_LIST,           /* Draws the display list in EAX, always one of the track. */
+    GAME_OPERATIONS,          /* The routines for the operations of display lists. */
+
     /* Drawing routines of the engine that has objects instead of display
        lists. They take a canvas and vertices in registers. */
     GAME_DRAW_POLYGON,

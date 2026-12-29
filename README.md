@@ -166,7 +166,7 @@ whether the interpreter is to blame for something. Do not pass on such a
 program: parts of Unicorn are GPL-2.0-only, which does not fit the license of
 this one. `-DPAPYRUS_GLES=ON` uses OpenGL ES as in browsers.
 
-`PAPYRUS_STATS=1` logs the speed each second. `PAPYRUS_TRACE=1` logs DOS calls. `PAPYRUS_WATCH=ADDRESS,...` logs when
+`PAPYRUS_STATS=1` logs the speed each second. `PAPYRUS_NO_MESH=1` captures the track in every frame instead of keeping it, for comparison. `PAPYRUS_TRACE=1` logs DOS calls. `PAPYRUS_WATCH=ADDRESS,...` logs when
 instructions at the given image addresses run and, only with Unicorn, when
 memory there is written.
 

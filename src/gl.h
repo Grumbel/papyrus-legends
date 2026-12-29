@@ -63,6 +63,7 @@ bool gl_load(void);
     X(glDepthFunc) \
     X(glDisable) \
     X(glDrawArrays) \
+    X(glDrawElements) \
     X(glEnable) \
     X(glEnableVertexAttribArray) \
     X(glFramebufferRenderbuffer) \
@@ -93,6 +94,7 @@ bool gl_load(void);
     X(glTexParameteri) \
     X(glTexSubImage2D) \
     X(glUniform1f) \
+    X(glUniform1i) \
     X(glUniform4fv) \
     X(glUnmapBuffer) \
     X(glUseProgram) \
@@ -129,6 +131,7 @@ GL_FUNCTIONS(GL_DECLARE)
 #define glDepthFunc papyrus_glDepthFunc
 #define glDisable papyrus_glDisable
 #define glDrawArrays papyrus_glDrawArrays
+#define glDrawElements papyrus_glDrawElements
 #define glEnable papyrus_glEnable
 #define glEnableVertexAttribArray papyrus_glEnableVertexAttribArray
 #define glFramebufferRenderbuffer papyrus_glFramebufferRenderbuffer
@@ -159,6 +162,7 @@ GL_FUNCTIONS(GL_DECLARE)
 #define glTexParameteri papyrus_glTexParameteri
 #define glTexSubImage2D papyrus_glTexSubImage2D
 #define glUniform1f papyrus_glUniform1f
+#define glUniform1i papyrus_glUniform1i
 #define glUniform4fv papyrus_glUniform4fv
 #define glUnmapBuffer papyrus_glUnmapBuffer
 #define glUseProgram papyrus_glUseProgram

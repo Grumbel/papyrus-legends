@@ -11,9 +11,11 @@
 #include "gl.h"
 
 #include "game.h"
+#include "mesh.h"
 
 enum {
     BUFFER_VERTICES = 1 << 16,
+    BUFFER_INDICES = 1 << 18,
 };
 
 struct RenderVertex {
@@ -23,8 +25,19 @@ struct RenderVertex {
 
 struct RenderBatch {
     int first, count;
+    int view; /* Of indices of the mesh, or -1 for other vertices. */
     unsigned texture; /* Or 0 if nothing in it has one. */
     bool hole; /* Infinitely far, so that everything drawn later is in front. */
+};
+
+/* How a view shows the mesh. */
+struct RenderView {
+    int matrix;
+    float rows[3][4];   /* To the axes of project, the depth last. */
+    float spread[2][4]; /* What a texel of a sprite to the left and up adds. */
+    double camera[3];   /* In the track's axes. */
+    double sides[5][4]; /* The view is where all of these planes give 0 or more. */
+    Transform game_view; /* As the game sees it, to choose the detail. */
 };
 
 static const char vertex_source[] =
@@ -44,6 +57,28 @@ static const char vertex_source[] =
     "    gl_Position = vec4(position.xy * area.xy + position.z * area.zw, depth, position.z);\n"
     "}\n";
 
+static const char mesh_source[] =
+    "#version 330 core\n"
+    "layout(location = 0) in vec3 position;\n"
+    "layout(location = 1) in vec2 coordinates;\n"
+    "layout(location = 2) in vec2 corner;\n"
+    "layout(location = 3) in vec4 kind;\n"
+    "out vec2 uv;\n"
+    "out vec4 shade;\n"
+    "uniform vec4 area;\n"
+    "uniform vec4 rows[3];\n"
+    "uniform vec4 spread[2];\n"
+    "uniform sampler2D palette;\n"
+    "void main() {\n"
+    "    uv = coordinates;\n"
+    "    vec4 p = vec4(position, 1.0);\n"
+    "    vec3 at = vec3(dot(rows[0], p), dot(rows[1], p), dot(rows[2], p));\n"
+    "    at += corner.x * spread[0].xyz + corner.y * spread[1].xyz;\n"
+    "    vec4 flat_color = texelFetch(palette, ivec2(int(kind.r * 255.0 + 0.5), 0), 0);\n"
+    "    shade = vec4(kind.a > 0.5 ? vec3(1.0) : flat_color.rgb, kind.a);\n"
+    "    gl_Position = vec4(at.xy * area.xy + at.z * area.zw, 0.0, at.z);\n"
+    "}\n";
+
 static const char fragment_source[] =
     "#version 330 core\n"
     "in vec2 uv;\n"
@@ -51,6 +86,38 @@ static const char fragment_source[] =
     "out vec4 color;\n"
     "uniform sampler2D image;\n"
     "void main() { color = mix(vec4(1.0), texture(image, uv), shade.a) * vec4(shade.rgb, 1.0); }\n";
+
+static bool open_mesh(Renderer *r)
+{
+    r->mesh.program = video_program(mesh_source, fragment_source);
+    if (!r->mesh.program)
+        return false;
+    r->mesh.area_location = glGetUniformLocation(r->mesh.program, "area");
+    r->mesh.rows_location = glGetUniformLocation(r->mesh.program, "rows");
+    r->mesh.spread_location = glGetUniformLocation(r->mesh.program, "spread");
+    glUseProgram(r->mesh.program);
+    glUniform1i(glGetUniformLocation(r->mesh.program, "palette"), 1);
+    glGenVertexArrays(1, &r->mesh.vertex_array);
+    glBindVertexArray(r->mesh.vertex_array);
+    glGenBuffers(1, &r->mesh.vertex_buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, r->mesh.vertex_buffer);
+    glGenBuffers(1, &r->mesh.index_buffer);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, r->mesh.index_buffer);
+    GLsizei stride = sizeof(MeshVertex);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void *)0);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(MeshVertex, u));
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(MeshVertex, across));
+    glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, (void *)offsetof(MeshVertex, color));
+    for (unsigned i = 0; i < 4; ++i)
+        glEnableVertexAttribArray(i);
+    glBindVertexArray(0);
+    glGenTextures(1, &r->mesh.palette);
+    glBindTexture(GL_TEXTURE_2D, r->mesh.palette);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 256, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    return true;
+}
 
 bool render_open(Renderer *r)
 {
@@ -76,7 +143,7 @@ bool render_open(Renderer *r)
     const uint32_t white = 0xffffffff;
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &white);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    return true;
+    return open_mesh(r);
 }
 
 void render_area(Renderer *r, const float area[4])
@@ -92,6 +159,10 @@ void render_close(Renderer *r)
     SDL_free(r->matches);
     SDL_free(r->vertices);
     SDL_free(r->batches);
+    SDL_free(r->mesh.indices);
+    SDL_free(r->mesh.views);
+    SDL_free(r->mesh.spots);
+    SDL_free(r->mesh.next);
 }
 
 static void *reserve(void *data, int count, int *space, size_t size)
@@ -330,18 +401,29 @@ static struct RenderVertex project(const Transform *view, double x, double y, do
     return v;
 }
 
+/* The batch for something with this texture. */
+static struct RenderBatch *get_batch(Renderer *r, int view, unsigned texture)
+{
+    struct RenderBatch *batch = r->batch_count ? &r->batches[r->batch_count - 1] : NULL;
+    if (batch && batch->view == view && batch->hole == r->hole) {
+        /* What has no texture goes with its neighbours, as each batch costs time. */
+        if (!batch->texture)
+            batch->texture = texture;
+        if (!texture || batch->texture == texture)
+            return batch;
+    }
+    r->batches = reserve(r->batches, r->batch_count + 1, &r->batch_space, sizeof *r->batches);
+    batch = &r->batches[r->batch_count++];
+    *batch = (struct RenderBatch){
+        .first = view < 0 ? r->vertex_count : r->mesh.index_count, .view = view, .texture = texture, .hole = r->hole,
+    };
+    return batch;
+}
+
 static void add_triangles(Renderer *r, unsigned texture, const struct RenderVertex *v, int count)
 {
     int added = 3 * (count - 2);
-    struct RenderBatch *batch = r->batch_count ? &r->batches[r->batch_count - 1] : NULL;
-    /* What has no texture goes with its neighbours, as each batch costs time. */
-    if (batch && !batch->texture)
-        batch->texture = texture;
-    if (!batch || (texture && batch->texture != texture) || batch->hole != r->hole) {
-        r->batches = reserve(r->batches, r->batch_count + 1, &r->batch_space, sizeof *r->batches);
-        batch = &r->batches[r->batch_count++];
-        *batch = (struct RenderBatch){ r->vertex_count, 0, texture, r->hole };
-    }
+    get_batch(r, -1, texture)->count += added;
     r->vertices = reserve(r->vertices, r->vertex_count + added, &r->vertex_space, sizeof *r->vertices);
     int first = r->vertex_count;
     for (int i = 2; i < count; ++i) {
@@ -351,7 +433,6 @@ static void add_triangles(Renderer *r, unsigned texture, const struct RenderVert
     }
     for (int i = first; !texture && i < r->vertex_count; ++i)
         r->vertices[i].color &= 0xffffff;
-    batch->count += added;
 }
 
 /* The game draws polygons with two corners as lines of one pixel. */
@@ -443,55 +524,276 @@ static void add_item(Renderer *r, const SceneCapture *c, const Scene *scene,
         add_triangles(r, get_texture(r, c, item->texture), out, item->count);
 }
 
-/* Copies the vertices to where buffer_used says. */
-static bool fill_buffer(Renderer *r)
+/* The track */
+
+typedef struct {
+    Renderer *renderer;
+    const SceneCapture *capture;
+    const Scene *scene;
+    const SceneSegment *segment;
+    const Transform *eye; /* Or NULL. */
+    int view;
+} MeshWalk;
+
+static void dot_row(const Transform *t, int row, double sign, float out[4])
 {
-    size_t size = (size_t)r->vertex_count * sizeof *r->vertices;
+    for (int i = 0; i < 3; ++i)
+        out[i] = (float)(sign * t->rotation[3 * row + i]);
+    out[3] = (float)(sign * t->position[row]);
+}
+
+static int find_view(Renderer *r, const SceneSegment *segment, const SceneItem *item, double scale,
+                     const Transform *eye)
+{
+    for (int i = 0; i < r->mesh.view_count; ++i)
+        if (r->mesh.views[i].matrix == item->matrix)
+            return i;
+    r->mesh.views = reserve(r->mesh.views, r->mesh.view_count + 1, &r->mesh.view_space, sizeof *r->mesh.views);
+    struct RenderView *v = &r->mesh.views[r->mesh.view_count];
+    /* The track has no parent. */
+    const Transform *camera = &r->cameras[item->matrix], *base = &r->bases[item->matrix];
+    if (!eye)
+        eye = base;
+    Transform view = transform_multiply(eye, camera), back = transform_inverse(&view);
+    v->matrix = item->matrix;
+    v->game_view = transform_multiply(base, camera);
+    memcpy(v->camera, back.position, sizeof v->camera);
+    dot_row(&view, 1, -1, v->rows[0]);
+    dot_row(&view, 2, 1, v->rows[1]);
+    dot_row(&view, 0, 1, v->rows[2]);
+    double left = scale * SPRITE_SIZE / segment->width / base->rotation[4];
+    double up = scale * SPRITE_SIZE / segment->height / base->rotation[8];
+    for (int i = 0; i < 2; ++i) {
+        double size = i ? up : left;
+        v->spread[i][0] = (float)(-eye->rotation[4 + i] * size);
+        v->spread[i][1] = (float)(eye->rotation[7 + i] * size);
+        v->spread[i][2] = (float)(eye->rotation[1 + i] * size);
+        v->spread[i][3] = 0;
+    }
+    /* Ahead, and to the right of the left side and so on. */
+    for (int k = 0; k < 5; ++k) {
+        double *side = v->sides[k], length = 0;
+        int axis = k / 2;
+        for (int i = 0; i < 4; ++i) {
+            double depth = v->rows[2][i];
+            side[i] = depth;
+            if (k < 4) {
+                double place = v->rows[axis][i] * r->area[axis] + depth * r->area[2 + axis];
+                side[i] = k & 1 ? depth - place : depth + place;
+            }
+        }
+        for (int i = 0; i < 3; ++i)
+            length += side[i] * side[i];
+        length = sqrt(length);
+        for (int i = 0; i < 4 && length > 0; ++i)
+            side[i] /= length;
+    }
+    return r->mesh.view_count++;
+}
+
+enum { VISIBLE_NOT, VISIBLE_PARTLY, VISIBLE_ALL };
+
+static int visibility(const struct RenderView *v, const MeshNode *node)
+{
+    int result = VISIBLE_ALL;
+    if (node->radius < 0)
+        return VISIBLE_NOT;
+    for (int k = 0; k < 5; ++k) {
+        const double *s = v->sides[k], *c = node->center;
+        double inside = s[0] * c[0] + s[1] * c[1] + s[2] * c[2] + s[3];
+        if (inside < -node->radius)
+            return VISIBLE_NOT;
+        if (inside < node->radius)
+            result = VISIBLE_PARTLY;
+    }
+    return result;
+}
+
+/* The distance like the code at GAME_DETAIL works it out. */
+static double game_distance(const struct RenderView *v, const double p[3])
+{
+    const Transform *t = &v->game_view;
+    double sum = 0, largest = 0;
+    for (int i = 0; i < 3; ++i) {
+        double x = fabs(t->rotation[3 * i] * p[0] + t->rotation[3 * i + 1] * p[1] + t->rotation[3 * i + 2] * p[2] +
+                        t->position[i]);
+        sum += x;
+        largest = fmax(largest, x);
+    }
+    return (3 * largest + sum) / 64;
+}
+
+static void walk_mesh(const MeshWalk *w, int index, int visible)
+{
+    Renderer *r = w->renderer;
+    const Mesh *mesh = w->scene->mesh;
+    const MeshNode *node = &mesh->nodes[index];
+    if (visible == VISIBLE_PARTLY)
+        visible = visibility(&r->mesh.views[w->view], node);
+    /* Objects can be larger than their spot. */
+    if (visible == VISIBLE_NOT && !node->place_count)
+        return;
+    int first = node->front, count = node->front_count;
+    switch (node->kind) {
+    case MESH_NOTHING:
+        return;
+    case MESH_POLYGON:
+        get_batch(r, w->view, get_texture(r, w->capture, node->texture))->count += node->count;
+        r->mesh.indices = reserve(r->mesh.indices, r->mesh.index_count + node->count, &r->mesh.index_space,
+                                  sizeof *r->mesh.indices);
+        memcpy(r->mesh.indices + r->mesh.index_count, mesh->indices + node->first,
+               (size_t)node->count * sizeof *mesh->indices);
+        r->mesh.index_count += node->count;
+        return;
+    case MESH_SPOT:
+        for (int i = r->mesh.spots[node->spot]; i >= 0; i = r->mesh.next[i])
+            add_item(r, w->capture, w->scene, w->segment, &w->scene->items[i], w->eye);
+        return;
+    case MESH_LIST:
+        break;
+    case MESH_PLANE: {
+        const double *n = node->plane, *p = r->mesh.views[w->view].camera;
+        if (n[0] * p[0] + n[1] * p[1] + n[2] * p[2] + n[3] < 0) {
+            first = node->back;
+            count = node->back_count;
+        }
+        break;
+    }
+    case MESH_DETAIL: {
+        double distance = game_distance(&r->mesh.views[w->view], node->plane);
+        while (count > 1 && mesh->links[first].distance > distance) {
+            ++first;
+            --count;
+        }
+        count = SDL_min(count, 1);
+        break;
+    }
+    }
+    for (int i = 0; i < count; ++i)
+        walk_mesh(w, mesh->links[first + i].node, visible);
+}
+
+/* Lists the objects of a segment by their spots. */
+static void sort_spots(Renderer *r, const Scene *scene, const SceneSegment *segment)
+{
+    int count = scene->mesh->spot_count;
+    r->mesh.spots = reserve(r->mesh.spots, count, &r->mesh.spot_space, sizeof *r->mesh.spots);
+    r->mesh.next = reserve(r->mesh.next, scene->item_count, &r->mesh.next_space, sizeof *r->mesh.next);
+    for (int i = 0; i < count; ++i)
+        r->mesh.spots[i] = -1;
+    for (int i = scene->item_count - 1; i >= 0; --i) {
+        const SceneItem *item = &scene->items[i];
+        if (!item->spot || &scene->segments[item->segment] != segment)
+            continue;
+        r->mesh.next[i] = r->mesh.spots[item->spot];
+        r->mesh.spots[item->spot] = i;
+    }
+}
+
+/* Copies data to the end of a buffer, and returns where it is. */
+static bool fill_buffer(GLenum target, const void *data, int count, size_t size, int smallest, int *used, int *space)
+{
+    if (!count)
+        return true;
 #ifdef __EMSCRIPTEN__
     /* Browsers cannot map buffers. */
-    r->buffer_used = 0;
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)size, r->vertices, GL_STREAM_DRAW);
+    (void)smallest;
+    (void)space;
+    *used = 0;
+    glBufferData(target, (GLsizeiptr)((size_t)count * size), data, GL_STREAM_DRAW);
 #else
     /* Fills a large buffer piece by piece, and then gets a new one. */
-    if (r->buffer_used + r->vertex_count > r->buffer_space) {
-        r->buffer_space = SDL_max(BUFFER_VERTICES, r->vertex_count);
-        r->buffer_used = 0;
-        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)r->buffer_space * sizeof *r->vertices), NULL,
-                     GL_STREAM_DRAW);
+    if (*used + count > *space) {
+        *space = SDL_max(smallest, count);
+        *used = 0;
+        glBufferData(target, (GLsizeiptr)((size_t)*space * size), NULL, GL_STREAM_DRAW);
     }
-    void *place = glMapBufferRange(GL_ARRAY_BUFFER, (GLintptr)((size_t)r->buffer_used * sizeof *r->vertices),
-                                   (GLsizeiptr)size, GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT |
-                                   GL_MAP_INVALIDATE_RANGE_BIT);
+    void *place = glMapBufferRange(target, (GLintptr)((size_t)*used * size), (GLsizeiptr)((size_t)count * size),
+                                   GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT | GL_MAP_INVALIDATE_RANGE_BIT);
     if (!place)
         return false;
-    memcpy(place, r->vertices, size);
-    glUnmapBuffer(GL_ARRAY_BUFFER);
+    memcpy(place, data, (size_t)count * size);
+    glUnmapBuffer(target);
 #endif
     return true;
 }
 
-static void flush(Renderer *r)
+/* Prepares what the views of the mesh have in common. */
+static bool bind_mesh(Renderer *r, const Mesh *mesh)
 {
-    if (!r->vertex_count)
+    glBindVertexArray(r->mesh.vertex_array);
+    if (r->mesh.id != mesh->id) {
+        r->mesh.id = mesh->id;
+        glBindBuffer(GL_ARRAY_BUFFER, r->mesh.vertex_buffer);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)mesh->vertex_count * sizeof *mesh->vertices),
+                     mesh->vertices, GL_STATIC_DRAW);
+    }
+    if (!fill_buffer(GL_ELEMENT_ARRAY_BUFFER, r->mesh.indices, r->mesh.index_count, sizeof *r->mesh.indices,
+                     BUFFER_INDICES, &r->mesh.buffer_used, &r->mesh.buffer_space))
+        return false;
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, r->mesh.palette);
+    if (r->mesh.palette_hash != r->palette) {
+        r->mesh.palette_hash = r->palette;
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 1, GL_RGBA, GL_UNSIGNED_BYTE, r->colors);
+    }
+    glActiveTexture(GL_TEXTURE0);
+    glUseProgram(r->mesh.program);
+    glUniform4fv(r->mesh.area_location, 1, r->area);
+    return true;
+}
+
+static void flush(Renderer *r, const Mesh *mesh)
+{
+    if (!r->batch_count)
         return;
     glActiveTexture(GL_TEXTURE0);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    if (r->mesh.index_count && !bind_mesh(r, mesh))
+        return;
     glUseProgram(r->program);
     glUniform1f(r->near_location, r->near);
     glUniform4fv(r->area_location, 1, r->area);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glBindVertexArray(r->vertex_array);
     glBindBuffer(GL_ARRAY_BUFFER, r->vertex_buffer);
-    if (!fill_buffer(r))
+    if (!fill_buffer(GL_ARRAY_BUFFER, r->vertices, r->vertex_count, sizeof *r->vertices, BUFFER_VERTICES,
+                     &r->buffer_used, &r->buffer_space))
         return;
+    int view = -1; /* What OpenGL is set to. */
+    unsigned bound = 0;
     for (int i = 0; i < r->batch_count; ++i) {
         const struct RenderBatch *batch = &r->batches[i];
-        if (r->near > 0 && batch->hole != (i > 0 && r->batches[i - 1].hole))
+        unsigned texture = batch->texture ? batch->texture : r->white;
+        if (batch->view != view) {
+            if (view < 0 || batch->view < 0) {
+                glUseProgram(batch->view < 0 ? r->program : r->mesh.program);
+                glBindVertexArray(batch->view < 0 ? r->vertex_array : r->mesh.vertex_array);
+            }
+            view = batch->view;
+            if (view >= 0) {
+                glUniform4fv(r->mesh.rows_location, 3, r->mesh.views[view].rows[0]);
+                glUniform4fv(r->mesh.spread_location, 2, r->mesh.views[view].spread[0]);
+            }
+        }
+        if (view < 0 && r->near > 0 && batch->hole != (i > 0 && r->batches[i - 1].hole))
             glUniform1f(r->near_location, batch->hole ? r->near * 1e-6f : r->near);
-        glBindTexture(GL_TEXTURE_2D, batch->texture ? batch->texture : r->white);
-        glDrawArrays(GL_TRIANGLES, r->buffer_used + batch->first, batch->count);
+        if (texture != bound)
+            glBindTexture(GL_TEXTURE_2D, texture);
+        bound = texture;
+        if (view < 0)
+            glDrawArrays(GL_TRIANGLES, r->buffer_used + batch->first, batch->count);
+        else
+            glDrawElements(GL_TRIANGLES, batch->count, GL_UNSIGNED_INT,
+                           (void *)((size_t)(r->mesh.buffer_used + batch->first) * sizeof *r->mesh.indices));
     }
     r->buffer_used += r->vertex_count;
+    r->mesh.buffer_used += r->mesh.index_count;
+}
+
+static void start(Renderer *r)
+{
+    r->vertex_count = r->batch_count = r->mesh.index_count = r->mesh.view_count = 0;
 }
 
 void render_segment(Renderer *r, const SceneCapture *c, const Scene *scene,
@@ -499,11 +801,13 @@ void render_segment(Renderer *r, const SceneCapture *c, const Scene *scene,
 {
     set_palette(r, colors);
     glActiveTexture(GL_TEXTURE0);
-    r->vertex_count = r->batch_count = 0;
+    start(r);
     /* The game draws the track ahead and then behind. Where the two meet,
        what the eye looks at has to be in front of the rest. */
     int ahead = scene->track_ahead, behind = scene->track_behind, near = scene->track_near;
     bool swap = scene->along == (!eye || eye->rotation[0] >= 0) && behind >= ahead && near >= behind;
+    if (scene->mesh)
+        sort_spots(r, scene, segment);
     for (int i = 0; i < scene->item_count; ++i) {
         int at = i;
         if (swap && i >= ahead && i < near)
@@ -511,11 +815,19 @@ void render_segment(Renderer *r, const SceneCapture *c, const Scene *scene,
         const SceneItem *item = &scene->items[at];
         if (&scene->segments[item->segment] != segment)
             continue;
+        if (item->piece) {
+            MeshWalk w = { r, c, scene, segment, eye, 0 };
+            w.view = find_view(r, segment, item, scene->vertices[item->first].x, eye);
+            walk_mesh(&w, item->piece, VISIBLE_PARTLY);
+            continue;
+        }
+        if (item->spot)
+            continue;
         /* render_car draws all wheels. */
         if (!eye || !item->wheel || scene->car < 0)
             add_item(r, c, scene, segment, item, eye);
     }
-    flush(r);
+    flush(r, scene->mesh);
 }
 
 typedef struct {
@@ -560,7 +872,7 @@ void render_car(Renderer *r, const SceneCapture *c, const Scene *scene, const ui
     if (scene->car < 0 || !scene->segment_count)
         return;
     set_palette(r, colors);
-    r->vertex_count = r->batch_count = 0;
+    start(r);
     CarWalk w = { .renderer = r, .capture = c, .scene = scene, .eye = eye, .open = open,
                   .matrix = -1 };
     Transform seat = transform_inverse(eye);
@@ -570,7 +882,7 @@ void render_car(Renderer *r, const SceneCapture *c, const Scene *scene, const ui
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_ALWAYS);
     r->near = (float)near;
-    flush(r);
+    flush(r, NULL);
     r->near = 0;
     glDisable(GL_DEPTH_TEST);
 }
@@ -580,7 +892,7 @@ void render_cockpit(Renderer *r, const CockpitVertex *in, int count, bool fan, u
 {
     uint32_t level = (uint32_t)(SDL_clamp(light, 0.0, 1.0) * 256);
     struct RenderVertex v[4];
-    r->vertex_count = r->batch_count = 0;
+    start(r);
     for (int i = fan ? 2 : 0; i < count; i += fan ? 1 : 3) {
         const CockpitVertex *corners[3] = { &in[fan ? 0 : i], &in[fan ? i - 1 : i + 1],
                                             &in[fan ? i : i + 2] };
@@ -599,7 +911,7 @@ void render_cockpit(Renderer *r, const CockpitVertex *in, int count, bool fan, u
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
     r->near = (float)(0.02 * units);
-    flush(r);
+    flush(r, NULL);
     r->near = 0;
     glDisable(GL_DEPTH_TEST);
 }
@@ -616,7 +928,7 @@ void render_picture(Renderer *r, unsigned texture, bool bottom_up, double distan
     quad[1].u = quad[2].u = 1;
     quad[0].v = quad[1].v = bottom_up;
     quad[2].v = quad[3].v = !bottom_up;
-    r->vertex_count = r->batch_count = 0;
+    start(r);
     add_triangles(r, texture, quad, 4);
-    flush(r);
+    flush(r, NULL);
 }

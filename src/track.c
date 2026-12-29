@@ -23,7 +23,7 @@ enum {
     ALL_SECTIONS = 24,
     GAME_SECTIONS = 8,
     SECTION_SIZE = 0x38, /* In the display list games. */
-    MAX_SECTIONS = 2000,
+    MAX_SECTIONS = MAX_TRACK_PARTS / 7,
     SIDE_PARTS = BEST_PARTS * BEST_SECTIONS + 2 * (GOOD_SECTIONS - BEST_SECTIONS) + ALL_SECTIONS - GOOD_SECTIONS,
     CODE_SIZE = 38,
 };
@@ -207,4 +207,19 @@ bool track_choose(Machine *m)
         store32(m, at + 4, 0);
     }
     return angle < 0x40000000;
+}
+
+int track_parts(Machine *m, uint32_t *out)
+{
+    Track track;
+    int count = 0;
+    if (has_objects() || !open_track(&track, m))
+        return 0;
+    for (int i = 0; i < track.count; ++i)
+        for (int k = 0; k < 7; ++k) {
+            uint32_t part = get_part(&track, i, k);
+            if (part)
+                out[count++] = part;
+        }
+    return count;
 }

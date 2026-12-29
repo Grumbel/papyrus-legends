@@ -31,6 +31,7 @@ typedef struct {
     uint32_t transfer_area;
     DosEntry *matches;
     int match_count, match_next;
+    uint32_t reads; /* How often the game has read from files. */
 } Dos;
 
 bool dos_init(Dos *dos, const char *assets, const char *config, const char *state);

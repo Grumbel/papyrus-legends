@@ -258,11 +258,15 @@ static void on_interrupt(uc_engine *uc, uint32_t vector, void *user)
         r.eax = 0;
         r.flags |= 0x40;
         break;
-    case 0x21:
+    case 0x21: {
+        uint32_t reads = h->dos.reads;
         dos_interrupt(&h->dos, m, &r);
+        if (h->dos.reads != reads)
+            scene_files_read(&h->capture);
         if (m->exited)
             uc_emu_stop(uc);
         break;
+    }
     case 0x2f: /* No Windows and no other resident program answers. */
         break;
     case 0x31:
@@ -362,7 +366,7 @@ static void on_out(uc_engine *uc, uint32_t port, int size, uint32_t value, void 
         sound_write(h->sound, port, (uint8_t)value, h->now);
         return;
     }
-    if (port >= 0xe0 && port < 0xe8 && scene_port(&h->capture, port))
+    if (port >= 0xe0 && port < 0xf0 && scene_port(&h->capture, port))
         return;
     switch (port) {
     case 0x20:

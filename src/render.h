@@ -28,6 +28,22 @@ typedef struct {
     struct RenderVertex *vertices;
     int vertex_count, vertex_space;
     int buffer_used, buffer_space; /* Vertices in the buffer of OpenGL. */
+
+    /* The track, see mesh.h. */
+    struct {
+        int area_location, rows_location, spread_location;
+        unsigned program, vertex_array, vertex_buffer, index_buffer, palette;
+        uint32_t id;           /* Of the mesh in the vertex buffer. */
+        uint64_t palette_hash; /* Of the colors in the palette. */
+        uint32_t *indices;
+        int index_count, index_space;
+        int buffer_used, buffer_space; /* Indices in the buffer of OpenGL. */
+        struct RenderView *views;
+        int view_count, view_space;
+        /* The items at each spot. */
+        int *spots, *next;
+        int spot_space, next_space;
+    } mesh;
     struct RenderBatch *batches;
     int batch_count, batch_space;
 } Renderer;

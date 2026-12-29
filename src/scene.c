@@ -4,10 +4,12 @@
 #include "scene.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 #include "car.h"
 #include "game.h"
+#include "mesh.h"
 #include "opponents.h"
 #include "track.h"
 
@@ -19,6 +21,10 @@ enum {
     PORT_POLYGON,
     PORT_LINE,
     PORT_FACING,
+    /* The track, see enable_mesh. */
+    PORT_PIECE = 0xe8,
+    PORT_PIECE_END,
+    PORT_SPOT,
     SLOT_COUNT = 4096,
 };
 
@@ -100,6 +106,20 @@ Transform transform_inverse(const Transform *t)
     return r;
 }
 
+/* Angles use all 32 bits for a full turn. */
+Transform transform_pose(double x, double y, double z, uint32_t yaw, uint32_t pitch, uint32_t roll)
+{
+    const double unit = 2 * SDL_PI_D / 4294967296.0;
+    double cy = cos(yaw * unit), sy = sin(yaw * unit), cp = cos(pitch * unit), sp = sin(pitch * unit),
+           cr = cos(roll * unit), sr = sin(roll * unit);
+    return (Transform){
+        .rotation = { cy * cp, -sp * sr * cy - sy * cr, -sp * cr * cy + sy * sr,
+                      sy * cp, -sp * sr * sy + cy * cr, -sp * cr * sy - cy * sr,
+                      sp, cp * sr, cp * cr },
+        .position = { x, y, z },
+    };
+}
+
 /* Reads 16.16 rotation and integer position at runtime addresses. */
 static Transform load_transform(const Machine *m, uint32_t rotation, uint32_t position)
 {
@@ -164,6 +184,7 @@ static void clear_view(Scene *s)
     s->car = -1;
     s->driver = false;
     s->track_ahead = s->track_behind = s->track_near = 0;
+    s->mesh = NULL;
 }
 
 static void copy_view(Scene *to, const Scene *from)
@@ -175,6 +196,7 @@ static void copy_view(Scene *to, const Scene *from)
     to->track_behind = from->track_behind;
     to->track_near = from->track_near;
     to->along = from->along;
+    to->mesh = from->mesh;
     to->segment_count = from->segment_count;
     memcpy(to->segments, from->segments, (size_t)from->segment_count * sizeof *to->segments);
     for (int i = 0; i < from->vertex_count; ++i) {
@@ -302,6 +324,11 @@ static int find_texture(SceneCapture *c, uint32_t address, bool sprite, bool col
     if (slot)
         *slot = (struct TextureSlot){ key, c->frame, texture };
     return texture;
+}
+
+int scene_add_picture(SceneCapture *c, uint32_t address, bool sprite, bool repeat)
+{
+    return find_texture(c, address, sprite, false, repeat);
 }
 
 /* Capturing */
@@ -455,6 +482,7 @@ static SceneItem *new_item(SceneCapture *c, int matrix)
     ++s->segments[c->segment].count;
     *item = (SceneItem){
         .first = s->vertex_count, .matrix = matrix, .segment = c->segment, .texture = -1, .wheel = c->wheel,
+        .spot = c->spot,
     };
     return item;
 }
@@ -547,8 +575,174 @@ int scene_add_car_polygon(SceneCapture *c, uint32_t address, int matrix, uint32_
     return s->car_item_count - 1;
 }
 
+/* The size of the texels of sprites, which changes with the view. */
+static double sprite_scale(const Machine *m)
+{
+    double scale = (int32_t)game32(m, GAME_VIEW_SCALE) / 65536.0;
+    return game_has(GAME_VIEW_SIZE) ? scale * game32(m, GAME_VIEW_SIZE) / 320.0 : scale;
+}
+
+/* The track as a mesh */
+
+enum {
+    PIECE_ADDRESS = PATCH_ADDRESS + 0x100,
+    SPOT_ADDRESS = PIECE_ADDRESS + 0x20,
+    SPOTS_ADDRESS = PIECE_ADDRESS + 0x40,
+    MAX_SPOTS = 256,
+    OPERATION_LIST = 11,
+    OPERATION_OBJECTS = 12,
+};
+
+/* Scenes that are still shown may need the mesh of another track. */
+static void keep_mesh(SceneCapture *c, Mesh *mesh)
+{
+    SDL_LockMutex(c->lock);
+    for (size_t i = 0; i < SDL_arraysize(c->meshes); ++i) {
+        bool used = false;
+        for (size_t k = 0; k < SDL_arraysize(c->scenes); ++k)
+            used |= &c->scenes[k] != c->writing && c->scenes[k].mesh == c->meshes[i];
+        if (c->meshes[i] && used)
+            continue;
+        mesh_free(c->meshes[i]);
+        c->meshes[i] = mesh;
+        mesh = NULL;
+    }
+    SDL_UnlockMutex(c->lock);
+}
+
+/* Reads the track again if it can be another one. That is only possible if
+   the game has read files. */
+static void update_mesh(SceneCapture *c)
+{
+    uint32_t lists[MAX_TRACK_PARTS];
+    if (c->mesh_known && c->mesh_detail == game32(c->machine, GAME_TEXTURED_DETAIL))
+        return;
+    c->mesh_known = true;
+    c->mesh_detail = game32(c->machine, GAME_TEXTURED_DETAIL);
+    int count = track_parts(c->machine, lists);
+    Mesh *mesh = count ? mesh_create(c, lists, count) : NULL;
+    if (mesh && c->mesh && mesh->hash == c->mesh->hash) {
+        mesh_free(mesh);
+        return;
+    }
+    c->mesh = mesh;
+    if (getenv("PAPYRUS_STATS"))
+        fprintf(stderr, "stats: track with %d lists, %d vertices, %d spots\n", count, mesh ? mesh->vertex_count : 0,
+                mesh ? mesh->spot_count - 1 : 0);
+    if (mesh)
+        keep_mesh(c, mesh);
+}
+
+/* The game is about to draw a part of the track, with its display list in
+   EAX. The mesh has it already, so the game only gets a list of the spots
+   where it can find cars and other objects. */
+static void add_piece(SceneCapture *c)
+{
+    const Machine *m = c->machine;
+    uint32_t address;
+    uc_reg_read(m->uc, UC_X86_REG_EAX, &address);
+    if (!c->writing->mesh) {
+        update_mesh(c);
+        c->writing->mesh = c->mesh;
+    }
+    const Mesh *mesh = c->writing->mesh;
+    int piece = mesh ? mesh_find(mesh, address) : -1;
+    if (piece < 0 || mesh->nodes[piece].place_count > MAX_SPOTS)
+        return; /* The game draws it. */
+    const MeshNode *node = &mesh->nodes[piece];
+    if (piece) {
+        SceneItem *item = add_item(c);
+        if (!item)
+            return;
+        item->piece = piece;
+        item->count = 1;
+        add_vertex(c->writing, (float)sprite_scale(m), 0, 0, 0, 0);
+    }
+    store32(c->machine, SPOTS_ADDRESS, OPERATION_LIST);
+    store32(c->machine, SPOTS_ADDRESS + 4, (uint32_t)node->place_count);
+    for (int i = 0; i < node->place_count; ++i)
+        store32(c->machine, SPOTS_ADDRESS + 8 + 4 * (uint32_t)i, mesh->spots[mesh->places[node->places + i]]);
+    c->piece = piece;
+    address = SPOTS_ADDRESS;
+    uc_reg_write(m->uc, UC_X86_REG_EAX, &address);
+}
+
+/* An operation for a spot starts. */
+static void start_spot(SceneCapture *c)
+{
+    uint32_t esi;
+    uc_reg_read(c->machine->uc, UC_X86_REG_ESI, &esi);
+    c->spot = 0;
+    if (!c->piece)
+        return;
+    const Mesh *mesh = c->writing->mesh;
+    const MeshNode *node = &mesh->nodes[c->piece];
+    for (int i = 0; i < node->place_count; ++i)
+        if (mesh->spots[mesh->places[node->places + i]] == esi - 4)
+            c->spot = mesh->places[node->places + i];
+}
+
+static bool mesh_port(SceneCapture *c, unsigned port)
+{
+    if (port == PORT_PIECE)
+        add_piece(c);
+    else if (port == PORT_SPOT)
+        start_spot(c);
+    else if (port == PORT_PIECE_END)
+        c->piece = c->spot = 0;
+    else
+        return false;
+    return true;
+}
+
+/* Only the track is drawn through GAME_DRAW_LIST. It is also the only list
+   that has operations for objects. */
+static void enable_mesh(SceneCapture *c, bool enable)
+{
+    static const uint8_t original[5] = { 0x53, 0x51, 0x52, 0x56, 0x57 }; /* Pushes registers. */
+    Machine *m = c->machine;
+    if (!game_has(GAME_DRAW_LIST))
+        return;
+    uint8_t code[] = {
+        0xe6, PORT_PIECE,             /* out PORT_PIECE,al */
+        0xe8, 3, 0, 0, 0,             /* call 10 */
+        0xe6, PORT_PIECE_END,         /* out PORT_PIECE_END,al */
+        0xc3,                         /* ret */
+        0x53, 0x51, 0x52, 0x56, 0x57, /* 10: the original */
+        0xe9, 0, 0, 0, 0,             /* jmp GAME_DRAW_LIST + 5 */
+    };
+    uint8_t spot[] = {
+        0xe6, PORT_SPOT,              /* out PORT_SPOT,al */
+        0xe9, 0, 0, 0, 0,             /* jmp to the original */
+    };
+    uint32_t address = game_at(GAME_DRAW_LIST), entry = game_at(GAME_OPERATIONS) + 4 * OPERATION_OBJECTS;
+    uint32_t distance = address + 5 - (PIECE_ADDRESS + sizeof code);
+    memcpy(code + sizeof code - 4, &distance, 4);
+    uint8_t jump[5] = { 0xe9 };
+    distance = PIECE_ADDRESS - (address + 5);
+    memcpy(jump + 1, &distance, 4);
+    if (memcmp(m->memory + address, original, 5) && memcmp(m->memory + address, jump, 5))
+        return;
+    enable = enable && !getenv("PAPYRUS_NO_MESH");
+    if (load32(m, entry) == SPOT_ADDRESS) {
+        if (!enable)
+            store32(m, entry, load32(m, SPOT_ADDRESS + 3) + SPOT_ADDRESS + sizeof spot);
+    } else if (enable) {
+        distance = load32(m, entry) - (SPOT_ADDRESS + sizeof spot);
+        memcpy(spot + 3, &distance, 4);
+        memcpy(m->memory + SPOT_ADDRESS, spot, sizeof spot);
+        store32(m, entry, SPOT_ADDRESS);
+    }
+    memcpy(m->memory + PIECE_ADDRESS, code, sizeof code);
+    memcpy(m->memory + address, enable ? jump : original, 5);
+    uc_ctl_remove_cache(m->uc, PIECE_ADDRESS, SPOTS_ADDRESS);
+    uc_ctl_remove_cache(m->uc, address, address + 5);
+}
+
 bool scene_port(SceneCapture *c, unsigned port)
 {
+    if (mesh_port(c, port))
+        return true;
     if (port == PORT_TRACK) {
         c->along = track_choose(c->machine);
         return true;
@@ -566,9 +760,7 @@ bool scene_port(SceneCapture *c, unsigned port)
         item->sprite = true;
         item->texture = find_texture(c, load32(m, esi + 8), true, port == PORT_COLORED_SPRITE, false);
         add_game_vertex(c, load32(m, esi));
-        double scale = (int32_t)load32(m, esi + 4) * ((int32_t)game32(m, GAME_VIEW_SCALE) / 65536.0);
-        if (game_has(GAME_VIEW_SIZE))
-            scale *= game32(m, GAME_VIEW_SIZE) / 320.0;
+        double scale = (int32_t)load32(m, esi + 4) * sprite_scale(m);
         add_vertex(c->writing, (float)scale, 0, 0, 0, 0);
     } else {
         add_polygon(c, esi);
@@ -906,6 +1098,7 @@ void scene_publish(SceneCapture *c, int width, int height, const uint8_t *screen
     clear_view(s);
     c->segment_open = false;
     c->record_count = 0;
+    c->piece = c->spot = 0;
     ++c->frame;
     if (c->wanted != c->active)
         scene_enable(c, c->wanted);
@@ -1032,6 +1225,12 @@ void scene_enable(SceneCapture *c, bool enable)
     keep_detail(c, enable);
     track_enable(c->machine, enable);
     opponents_enable(c->machine, enable);
+    enable_mesh(c, enable);
+}
+
+void scene_files_read(SceneCapture *c)
+{
+    c->mesh_known = false;
 }
 
 void scene_reload(SceneCapture *c)
@@ -1046,6 +1245,8 @@ void scene_reload(SceneCapture *c)
     c->segment_open = false;
     c->record_count = 0;
     c->wheel = false;
+    c->mesh_known = false;
+    c->piece = c->spot = 0;
     ++c->frame;
     if (wanted != c->active)
         scene_enable(c, wanted);
@@ -1054,6 +1255,7 @@ void scene_reload(SceneCapture *c)
         keep_detail(c, c->active);
         track_enable(c->machine, c->active);
         opponents_enable(c->machine, c->active);
+        enable_mesh(c, c->active);
     }
 }
 
@@ -1085,6 +1287,8 @@ void scene_close(SceneCapture *c)
         SDL_free(c->textures[i]->pixels);
         SDL_free(c->textures[i]);
     }
+    for (size_t i = 0; i < SDL_arraysize(c->meshes); ++i)
+        mesh_free(c->meshes[i]);
     SDL_free(c->slots);
     SDL_DestroyMutex(c->lock);
 }

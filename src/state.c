@@ -14,7 +14,7 @@
 #include <zlib.h>
 
 /* Increase the version when the variables or the program's patches change. */
-enum { VERSION = 2 };
+enum { VERSION = 3, OLDEST_VERSION = 2 };
 
 static const char magic[8] = "INDYSAV";
 
@@ -86,7 +86,7 @@ done:
 static bool read_header(FILE *file, Header *header)
 {
     return fread(header, sizeof *header, 1, file) == 1 &&
-           !memcmp(header->magic, magic, sizeof magic) && header->version == VERSION;
+           !memcmp(header->magic, magic, sizeof magic) && header->version >= OLDEST_VERSION && header->version <= VERSION;
 }
 
 const char *state_read(const char *path, uint32_t program, size_t size, State *state)

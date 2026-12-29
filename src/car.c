@@ -48,20 +48,6 @@ static int32_t signed32(const Walk *w, uint32_t address)
     return (int32_t)read32(w, address);
 }
 
-/* Angles use all 32 bits for a full turn. */
-static Transform pose(double x, double y, double z, uint32_t yaw, uint32_t pitch, uint32_t roll)
-{
-    const double unit = 2 * SDL_PI_D / 4294967296.0;
-    double cy = cos(yaw * unit), sy = sin(yaw * unit), cp = cos(pitch * unit), sp = sin(pitch * unit),
-           cr = cos(roll * unit), sr = sin(roll * unit);
-    return (Transform){
-        .rotation = { cy * cp, -sp * sr * cy - sy * cr, -sp * cr * cy + sy * sr,
-                      sy * cp, -sp * sr * sy + cy * cr, -sp * cr * sy - cy * sr,
-                      sp, cp * sr, cp * cr },
-        .position = { x, y, z },
-    };
-}
-
 static int add_part(Walk *w, const Transform *place, int parent)
 {
     const Scene *s = w->capture->writing;
@@ -183,7 +169,7 @@ static int walk(Walk *w, uint32_t address, int matrix, int depth)
         for (int i = 0; i < WHEEL_COUNT; ++i)
             if (address == w->wheels[i].address)
                 return walk(w, w->wheels[i].list, add_part(w, &w->wheels[i].pose, matrix), depth + 1);
-        Transform place = pose(signed32(w, at), signed32(w, at + 4), signed32(w, at + 8),
+        Transform place = transform_pose(signed32(w, at), signed32(w, at + 4), signed32(w, at + 8),
                                read32(w, at + 12), read32(w, at + 16), read32(w, at + 20));
         return walk(w, read32(w, at + 24), add_part(w, &place, matrix), depth + 1);
     }
@@ -241,7 +227,7 @@ void car_capture(SceneCapture *c, uint32_t left, uint32_t right)
         if (front)
             z = SEAT_Z - WHEEL_Z - (int32_t)game32(m, i ? GAME_WHEEL_LIFT_RIGHT : GAME_WHEEL_LIFT_LEFT) * 62.5;
         w.wheels[i].address = address;
-        w.wheels[i].pose = pose(signed32(&w, address + 4), signed32(&w, address + 8), z,
+        w.wheels[i].pose = transform_pose(signed32(&w, address + 4), signed32(&w, address + 8), z,
                                 (front ? steer : 0) + (mirrored ? 0x80000000u : 0),
                                 mirrored ? 0 - spin : spin, 0);
     }
@@ -252,7 +238,7 @@ void car_capture(SceneCapture *c, uint32_t left, uint32_t right)
 
     SceneMatrix root = { .parent = -1, .key = SCENE_CAR_KEY };
     root.base = scene_view_base(m);
-    Transform seat = pose(-SEAT_X, 0, -SEAT_Z, 0, 0, 0);
+    Transform seat = transform_pose(-SEAT_X, 0, -SEAT_Z, 0, 0, 0);
     root.to_camera = transform_multiply(&root.base, &seat);
     c->writing->car = walk(&w, model, scene_add_matrix(c, &root), 0);
 }
