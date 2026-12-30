@@ -11,8 +11,10 @@
 
 #include <SDL3/SDL.h>
 
+#include "game_data.h"
 #include "gl.h"
 #include "menu.h"
+#include "user_dirs.h"
 #include "video.h"
 
 enum { MAX_CHOICES = MENU_LINES, DEPTH = 3, MAX_FOLDERS = 2000 };
@@ -202,6 +204,21 @@ static int show(const char *title, const char *const *lines, int count, const ch
     return chosen;
 }
 
+static void forget(Search *s)
+{
+    while (s->count)
+        SDL_free(s->choices[--s->count].directory);
+    s->folders = 0;
+}
+
+static bool has_game(const char *directory, void *user)
+{
+    Search *s = user;
+    forget(s);
+    search(s, directory, DEPTH);
+    return s->count;
+}
+
 char *picker_choose(bool *high, bool fullscreen)
 {
     static Search s;
@@ -217,6 +234,27 @@ char *picker_choose(bool *high, bool fullscreen)
             search(&s, directory, DEPTH);
         SDL_free(directory);
     }
+#ifndef PAPYRUS_GLES /* Handhelds have no dialog for files. The window below says where to put a game. */
+    if (!s.count) {
+        const GameData wanted = {
+            .title = "Papyrus Legends",
+            .expected = "Choose the directory of IndyCar Racing, IndyCar Racing II, NASCAR Racing or "
+                        "NASCAR Racing 2, or one that has several of them.",
+            .variable = "PAPYRUS_LEGENDS_DATA",
+            .settings = user_dir(USER_CONFIG),
+            .key = "games",
+            .several = true,
+            .fullscreen = fullscreen,
+            .valid = has_game,
+            .user = &s,
+        };
+        char *found = game_data_find(&wanted, NULL, true);
+        if (!found)
+            return NULL;
+        has_game(found, &s);
+        SDL_free(found);
+    }
+#endif
     SDL_qsort(s.choices, (size_t)s.count, sizeof *s.choices, by_text);
 
     int chosen = 0;

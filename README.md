@@ -31,7 +31,8 @@ nix run . -- --help
 
 Without a directory, it looks for games in the current directory, next to
 the program and in the folders below. With several it asks which one to
-play.
+play, and without any it asks for a directory and remembers it. `$PAPYRUS_LEGENDS_DATA`
+can name one as well.
 
 `-h` after the directory is an option of IndyCar Racing II and NASCAR
 Racing: 640x480 instead of 320x200. NASCAR Racing ends at once if its files
