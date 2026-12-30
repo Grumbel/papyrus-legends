@@ -32,6 +32,7 @@
 #include "svga.h"
 #include "unpatch.h"
 #include "video.h"
+#include "user_dirs.h"
 
 enum {
     IRQ_TIMER = 0,
@@ -1377,13 +1378,16 @@ static void usage(void)
          "NASCAR Racing 2.\n\n"
          "Usage: papyrus-legends [OPTIONS] [GAME_DIRECTORY|GAME.EXE [DOS_ARGUMENTS...]]\n\n"
          "Without a game, look for games in the current directory and next to the program.\n\n"
-         "  --fullscreen    Start in fullscreen mode.\n"
+         "  -f, --fullscreen  Start in fullscreen mode.\n"
          "  --mute          Run without sound.\n"
-         "  --software      Draw the 3D views like the original.\n"
+         "  --original      Draw the 3D views like the original.\n"
          "  --vr            Show the game in a headset through OpenXR.\n"
          "  --vr-sim        Draw like for a headset, without one.\n"
          "  --script FILE   Press keys and save screenshots at set times.\n"
-         "  --version       Show the version and exit.\n"
+         "  --config-dir DIR  Keep the settings here.\n"
+         "  --state-dir DIR   Keep what the games write and savestates here.\n"
+         "  --show-paths    Show these directories and exit.\n"
+         "  -v, --version   Show the version and exit.\n"
          "  -h, --help      Show this help and exit.\n\n"
          "F12 opens a menu with save states and settings.\n\n"
          
@@ -1418,35 +1422,51 @@ static void browser_turn(void *user)
 
 int main(int argc, char **argv)
 {
-    enum { OPTION_MUTE = 256, OPTION_SCRIPT, OPTION_FULLSCREEN, OPTION_SOFTWARE, OPTION_VR, OPTION_VR_SIM,
-           OPTION_VERSION };
+    enum { OPTION_MUTE = 256, OPTION_SCRIPT, OPTION_ORIGINAL, OPTION_VR, OPTION_VR_SIM,
+           OPTION_USER_DIR, OPTION_SHOW_PATHS };
     static const struct option options[] = {
-        { "fullscreen", no_argument, NULL, OPTION_FULLSCREEN },
+        { "config-dir", required_argument, NULL, OPTION_USER_DIR },
+        { "fullscreen", no_argument, NULL, 'f' },
         { "help", no_argument, NULL, 'h' },
         { "mute", no_argument, NULL, OPTION_MUTE },
         { "script", required_argument, NULL, OPTION_SCRIPT },
-        { "software", no_argument, NULL, OPTION_SOFTWARE },
-        { "version", no_argument, NULL, OPTION_VERSION },
+        { "original", no_argument, NULL, OPTION_ORIGINAL },
+        { "show-paths", no_argument, NULL, OPTION_SHOW_PATHS },
+        { "state-dir", required_argument, NULL, OPTION_USER_DIR },
+        { "version", no_argument, NULL, 'v' },
         { "vr", no_argument, NULL, OPTION_VR },
         { "vr-sim", no_argument, NULL, OPTION_VR_SIM },
         { 0 },
     };
     VrMode vr = VR_OFF;
     const char *script = NULL;
-    bool software = false, mute = false, fullscreen = false;
-    int option;
-    while ((option = getopt_long(argc, argv, "+h", options, NULL)) != -1) {
+    bool software = false, mute = false, fullscreen = false, show_paths = false;
+    int option, given = 0;
+    user_dirs_init("papyrus-legends");
+    while ((option = getopt_long(argc, argv, "+fhv", options, &given)) != -1) {
         switch (option) {
         case 'h': usage(); return 0;
-        case OPTION_VERSION: puts("papyrus-legends " PAPYRUS_VERSION); return 0;
+        case 'v': puts("papyrus-legends " PAPYRUS_VERSION); return 0;
         case OPTION_MUTE: mute = true; break;
         case OPTION_SCRIPT: script = optarg; break;
         case OPTION_VR: vr = VR_HEADSET; break;
         case OPTION_VR_SIM: vr = VR_SIMULATED; break;
-        case OPTION_SOFTWARE: software = true; break;
-        case OPTION_FULLSCREEN: fullscreen = true; break;
+        case OPTION_ORIGINAL: software = true; break;
+        case 'f': fullscreen = true; break;
+        case OPTION_SHOW_PATHS: show_paths = true; break;
+        case OPTION_USER_DIR: {
+            char name[32];
+            snprintf(name, sizeof name, "--%s", options[given].name);
+            user_dirs_option(name, optarg);
+            break;
+        }
         default: return 2;
         }
+    }
+
+    if (show_paths) {
+        user_dirs_show(stdout);
+        return 0;
     }
 
     /* Accept the executable or its directory. */

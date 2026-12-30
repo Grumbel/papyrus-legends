@@ -35,20 +35,6 @@ void platform_free(void *memory, size_t size)
     VirtualFree(memory, 0, MEM_RELEASE);
 }
 
-char *platform_user_base(bool config)
-{
-    const char *base = getenv("APPDATA");
-    char *path;
-    if (!base || !*base) {
-        fprintf(stderr, "papyrus-legends: APPDATA is not set\n");
-        return NULL;
-    }
-    if (asprintf(&path, "%s/papyrus-legends/%s", base, config ? "config" : "state") < 0)
-        return NULL;
-    platform_slashes(path);
-    return path;
-}
-
 void platform_slashes(char *path)
 {
     for (; *path; ++path)
@@ -137,24 +123,6 @@ void platform_free(void *memory, size_t size)
 }
 
 #endif
-
-char *platform_user_base(bool config)
-{
-    const char *variable = config ? "XDG_CONFIG_HOME" : "XDG_STATE_HOME";
-    const char *fallback = config ? "/.config" : "/.local/state";
-    const char *base = getenv(variable);
-    if (base && *base == '/') {
-        fallback = "";
-    } else {
-        base = getenv("HOME");
-        if (!base || *base != '/') {
-            fprintf(stderr, "papyrus-legends: neither %s nor HOME is an absolute path\n", variable);
-            return NULL;
-        }
-    }
-    char *path;
-    return asprintf(&path, "%s%s/papyrus-legends", base, fallback) < 0 ? NULL : path;
-}
 
 void platform_slashes(char *path)
 {

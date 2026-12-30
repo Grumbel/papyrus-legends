@@ -44,7 +44,7 @@ void dos_interrupt(Dos *dos, Machine *m, Registers *r);
    change, if one that was open does not exist any more. */
 bool dos_state(Dos *dos, State *state);
 
-/* Creates the directory of the title in platform_user_base, with "" or
+/* Creates the directory of the title in user_dir, with "" or
    "/name" of a directory inside as kind. The caller frees the path. */
 char *dos_user_directory(bool config, const char *title, const char *kind);
 bool dos_make_directories(char *path);

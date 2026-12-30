@@ -18,12 +18,6 @@ void platform_free(void *memory, size_t size);
 /* Nanoseconds that never go back. */
 uint64_t platform_clock(void);
 
-/* The directory for the user's settings or for other files, which the caller
-   frees, or NULL after a message: papyrus-legends in $XDG_CONFIG_HOME or
-   $XDG_STATE_HOME, and on Windows config or state in
-   %APPDATA%\papyrus-legends. */
-char *platform_user_base(bool config);
-
 /* In place. */
 void platform_slashes(char *path);
 

@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "platform.h"
+#include "user_dirs.h"
 
 enum {
     HANDLE_FREE = -1,
@@ -45,9 +46,9 @@ bool dos_make_directories(char *path)
 
 char *dos_user_directory(bool config, const char *title, const char *kind)
 {
-    char *base = platform_user_base(config), *path;
+    const char *base = user_dir(config ? USER_CONFIG : USER_STATE);
+    char *path;
     int length = base ? asprintf(&path, "%s/%s%s", base, title, kind) : -1;
-    free(base);
     if (length < 0)
         return NULL;
     if (!dos_make_directories(path)) {
