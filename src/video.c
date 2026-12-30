@@ -6,6 +6,7 @@
 #include <stdlib.h>
 
 #include "gl.h"
+#include "startup_report.h"
 
 static const char vertex_source[] =
     "#version 330 core\n"
@@ -91,6 +92,7 @@ bool video_open(Video *v, const char *title, bool wide, int samples)
 #ifndef __EMSCRIPTEN__ /* The browser sets the pace. */
     SDL_GL_SetSwapInterval(1);
 #endif
+    report_video(v->window);
     if (!gl_load())
         return false;
     v->program = video_program(vertex_source, fragment_source);

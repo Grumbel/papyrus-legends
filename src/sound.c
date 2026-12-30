@@ -9,6 +9,7 @@
 #include <SDL3/SDL.h>
 
 #include "opl3.h"
+#include "startup_report.h"
 
 enum {
     RATE = 48000,
@@ -135,10 +136,12 @@ Sound *sound_open(uint8_t *memory, uint32_t memory_size, bool muted)
         SDL_AudioSpec format = { .format = SDL_AUDIO_S16, .channels = 2, .freq = RATE };
         s->stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &format, render, s);
     }
-    if (s->stream)
+    if (s->stream) {
         SDL_ResumeAudioStreamDevice(s->stream);
-    else
+        report_audio(SDL_GetAudioStreamDevice(s->stream));
+    } else {
         SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO, "No sound: %s", SDL_GetError());
+    }
     return s;
 }
 

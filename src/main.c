@@ -33,6 +33,7 @@
 #include "unpatch.h"
 #include "video.h"
 #include "user_dirs.h"
+#include "startup_report.h"
 
 enum {
     IRQ_TIMER = 0,
@@ -1468,6 +1469,9 @@ int main(int argc, char **argv)
         user_dirs_show(stdout);
         return 0;
     }
+
+    report_program("papyrus-legends", PAPYRUS_VERSION);
+    user_dirs_show(stderr);
 
     /* Accept the executable or its directory. */
     bool high = false;

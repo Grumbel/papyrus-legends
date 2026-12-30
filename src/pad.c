@@ -4,6 +4,7 @@
 #include "pad.h"
 
 #include "game.h"
+#include "startup_report.h"
 
 enum {
     DEAD_ZONE = 2600,
@@ -184,8 +185,7 @@ void pad_event(Pad *pad, Input *input, const SDL_Event *event, uint64_t now)
     case SDL_EVENT_GAMEPAD_ADDED:
         if (!pad->gamepad && (!pad->only || pad->only == event->gdevice.which)) {
             pad->gamepad = SDL_OpenGamepad(event->gdevice.which);
-            if (pad->gamepad)
-                SDL_Log("Gamepad: %s", SDL_GetGamepadName(pad->gamepad));
+            report_gamepad(pad->gamepad);
         }
         break;
     case SDL_EVENT_GAMEPAD_REMOVED:
