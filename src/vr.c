@@ -377,7 +377,7 @@ static int open_runtime(Vr *vr, const char *app_name)
         static const char egl_extension[] = "XR_MNDX_egl_enable";
         if (!has_extension(exts, n, egl_extension)) {
             fprintf(stderr, "papyrus-legends: VR: the window uses EGL, which this OpenXR runtime "
-                            "does not support (XR_MNDX_egl_enable). Try SDL_VIDEO_DRIVER=x11.\n");
+                            "does not support (XR_MNDX_egl_enable). Update it.\n");
             ok = 0;
         }
         enable[enable_n++] = egl_extension;
@@ -610,7 +610,8 @@ const char *vr_description(const Vr *vr)
 static void poll_events(Vr *vr)
 {
     XrEventDataBuffer ev = {.type = XR_TYPE_EVENT_DATA_BUFFER};
-    while (xrPollEvent(vr->instance, &ev) == XR_SUCCESS) {
+    XrResult result;
+    while ((result = xrPollEvent(vr->instance, &ev)) == XR_SUCCESS) {
         if (ev.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             const XrEventDataSessionStateChanged *sc = (const XrEventDataSessionStateChanged *)&ev;
             if (sc->state == XR_SESSION_STATE_READY) {
@@ -631,6 +632,10 @@ static void poll_events(Vr *vr)
             vr->exit_requested = 1;
         }
         ev = (XrEventDataBuffer){.type = XR_TYPE_EVENT_DATA_BUFFER};
+    }
+    if (XR_FAILED(result)) { // It has crashed.
+        vr->running = 0;
+        vr->exit_requested = 1;
     }
 }
 

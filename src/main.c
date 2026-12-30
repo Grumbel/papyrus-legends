@@ -1515,6 +1515,8 @@ int main(int argc, char **argv)
     uc_reg_write(h->machine.uc, UC_X86_REG_ESP, &image.stack);
 
     SDL_SetAppMetadata(title, PAPYRUS_VERSION, name);
+    if (vr != VR_OFF)
+        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "papyrus-legends: SDL: %s\n", SDL_GetError());
         return 1;
