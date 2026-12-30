@@ -29,8 +29,8 @@ Then copy the games into `/roms/ports/papyrus-legends/games/`.
 | B | back | pause |
 | X | Space | reverse, while held |
 | Y | | next display |
-| Start | back | race menu |
-| Select | menu of this program | menu of this program |
+| Select | back | race menu |
+| Start | menu of this program | menu of this program |
 | Select+Start | quit | quit |
 
 The menu of this program has save states and settings. If a game is too slow,

@@ -1116,6 +1116,13 @@ static void close_menu(Window *w)
     SDL_UnlockMutex(w->host->lock);
 }
 
+static void settings_changed(Window *w)
+{
+    apply_settings(w);
+    if (!settings_save(&w->settings, w->settings_path))
+        snprintf(w->menu.message, sizeof w->menu.message, "Cannot write the settings");
+}
+
 static void use_menu(Window *w, MenuKey key)
 {
     Menu *menu = &w->menu;
@@ -1136,9 +1143,7 @@ static void use_menu(Window *w, MenuKey key)
         SDL_UnlockMutex(h->lock);
         break;
     case MENU_CHANGED:
-        apply_settings(w);
-        if (!settings_save(&w->settings, w->settings_path))
-            snprintf(menu->message, sizeof menu->message, "Cannot write the settings");
+        settings_changed(w);
         break;
     case MENU_RECENTER:
         vr_recenter(w->display->vr);
@@ -1210,7 +1215,7 @@ static bool menu_event(Window *w, const SDL_Event *event)
         return true;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
         int button = event->gbutton.button;
-        if ((button == SDL_GAMEPAD_BUTTON_BACK || button == SDL_GAMEPAD_BUTTON_GUIDE) && !menu->busy) {
+        if ((button == SDL_GAMEPAD_BUTTON_START || button == SDL_GAMEPAD_BUTTON_GUIDE) && !menu->busy) {
             menu->depth = 0;
             close_menu(w);
             return true;
@@ -1253,13 +1258,21 @@ static void window_event(Window *w, SDL_Event *event)
         SDL_SetAtomicInt(&h->quit, 1);
         return;
     case SDL_EVENT_KEY_DOWN:
-        if (event->key.mod & SDL_KMOD_ALT && event->key.scancode == SDL_SCANCODE_RETURN) {
+        if (event->key.scancode == SDL_SCANCODE_F11 ||
+            (event->key.mod & SDL_KMOD_ALT && event->key.scancode == SDL_SCANCODE_RETURN)) {
             bool fullscreen = SDL_GetWindowFlags(d->video.window) & SDL_WINDOW_FULLSCREEN;
             if (!event->key.repeat)
                 SDL_SetWindowFullscreen(d->video.window, !fullscreen);
             return;
         }
-        if (event->key.scancode == SDL_SCANCODE_F11 && d->vr) {
+        if (event->key.key == SDLK_G && event->key.mod & SDL_KMOD_ALT && w->menu.opengl) {
+            if (!event->key.repeat && !w->menu.busy) {
+                w->settings.opengl = !w->settings.opengl;
+                settings_changed(w);
+            }
+            return;
+        }
+        if (event->key.key == SDLK_R && event->key.mod & SDL_KMOD_CTRL && d->vr) {
             vr_recenter(d->vr);
             return;
         }
@@ -1278,7 +1291,7 @@ static void window_event(Window *w, SDL_Event *event)
             start_menu(w);
         return;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        if (event->gbutton.button == SDL_GAMEPAD_BUTTON_BACK ||
+        if (event->gbutton.button == SDL_GAMEPAD_BUTTON_START ||
             event->gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) {
             start_menu(w);
             return;

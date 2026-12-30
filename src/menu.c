@@ -141,7 +141,7 @@ static void make_page(const Menu *m, MenuPage which, Page *page)
             add_choice(page, &cockpit_choice);
             add_choice(page, &mirror_choice);
             add_choice(page, &distance_choice);
-            add(page, "Headset: recenter (F11)")->action = MENU_RECENTER;
+            add(page, "Headset: recenter (Ctrl+R)")->action = MENU_RECENTER;
         }
         break;
     case PAGE_SOUND:

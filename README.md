@@ -46,7 +46,7 @@ the track goes on behind the car for the mirrors.
 All cars in the race are drawn wherever the track is, while the originals stop
 at six cars ahead, three behind and 400 m. "Opponents Drawn" and similar options
 of the later games only matter for the original's own drawing.
-The menu (F12) or `--original` switches to the original's own drawing.
+Alt+G, the menu (F12) or `--original` switches to the original's own drawing.
 Menus, the dashboard and sparks keep the pixels of the original.
 
 In a window that is wider than 4:3, the 3D views fill it and show more of
@@ -79,7 +79,7 @@ IndyCar Racing asks for a word from the manual at the start. The manual is
 `--vr` shows the game in a headset through OpenXR. Start SteamVR, Monado
 or WiVRn first. From the driver's seat you can look around in all
 directions; everything else, such as menus and replays, is on a screen in
-front of you. F11 or the menu recenters the view.
+front of you. Ctrl+R or the menu recenters the view.
 
 In the IndyCar games your car is around you, drawn from the model that the game's replays use.
 That model has no interior, so this program adds one: the instrument panel
