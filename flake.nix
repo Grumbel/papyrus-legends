@@ -48,6 +48,7 @@
               papyrus-legends-wasm = wasm.gameWasm;
             };
           };
+          launcher = import ./nix/launcher.nix { inherit pkgs; game = "papyrus-legends"; };
           papyrus-legends = pkgs.stdenv.mkDerivation {
             pname = "papyrus-legends";
             inherit version;
@@ -56,6 +57,7 @@
             nativeBuildInputs = [ pkgs.cmake pkgs.pkg-config ];
             buildInputs = [ pkgs.sdl3 pkgs.openxr-loader pkgs.zlib ];
             cmakeFlags = [ "-DPROJECT_VERSION_FULL=${version}" "-DNUKED_OPL3_DIR=${nuked-opl3}" ];
+            postInstall = launcher.install;
             # SteamVR needs these libraries. vr.c loads them from the RUNPATH.
             postFixup = ''
               patchelf --add-rpath ${runtimeLibraries} "$out/bin/papyrus-legends"

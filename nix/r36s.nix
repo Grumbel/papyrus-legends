@@ -219,6 +219,7 @@ let
       mkdir $out/papyrus-legends/games
       cp ${source}/mk/r36s/games.txt $out/papyrus-legends/games/README.txt
       install -m755 "${source}/mk/r36s/Papyrus Legends.sh" "$out/Papyrus Legends.sh"
+      cp ${../data/icons/papyrus-legends-256.png} $out/papyrus-legends/cover.png
       substitute ${source}/mk/r36s/port.json $out/port.json --subst-var-by version ${version}
       cp ${source}/mk/r36s/README.md $out/README.md
     '';

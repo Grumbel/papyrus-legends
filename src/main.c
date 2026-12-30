@@ -1488,6 +1488,7 @@ int main(int argc, char **argv)
 
     /* Accept the executable or its directory. */
     bool high = false;
+    SDL_SetAppMetadata("Papyrus Legends", PAPYRUS_VERSION, "papyrus-legends");
     char *directory = optind < argc ? SDL_strdup(argv[optind]) : picker_choose(&high, fullscreen);
     if (!directory)
         return optind < argc;
@@ -1551,7 +1552,6 @@ int main(int argc, char **argv)
     h->machine.extended_start = (image.end + 0xffff) & ~0xffffu;
     uc_reg_write(h->machine.uc, UC_X86_REG_ESP, &image.stack);
 
-    SDL_SetAppMetadata(title, PAPYRUS_VERSION, name);
     if (vr != VR_OFF)
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {

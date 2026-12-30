@@ -5,6 +5,7 @@
 
 #include <stdlib.h>
 
+#include "app_icon.h"
 #include "gl.h"
 #include "startup_report.h"
 
@@ -94,6 +95,7 @@ bool video_open(Video *v, const char *title, bool wide, int samples)
         SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "OpenGL: %s", SDL_GetError());
         return false;
     }
+    app_icon_set(v->window);
 #ifndef __EMSCRIPTEN__ /* The browser sets the pace. */
     SDL_GL_SetSwapInterval(1);
 #endif
