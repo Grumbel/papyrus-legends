@@ -89,8 +89,11 @@ bool display_open(Display *d, const char *title, VrMode vr, const Settings *sett
     d->has_renderer = video_open(&d->video, title, settings->wide && vr == VR_OFF,
                                  vr == VR_OFF ? SAMPLES : 0) && render_open(&d->renderer);
     d->has_cockpit = d->has_renderer && open_cockpit(d);
-    if (vr == VR_OFF)
-        return true;
+    if (vr == VR_OFF) {
+        /* Tests run without a picture on the dummy driver. */
+        const char *driver = SDL_GetCurrentVideoDriver();
+        return d->video.context || (driver && !SDL_strcmp(driver, "dummy"));
+    }
     if (!d->has_renderer || !open_screen(d) || !d->has_cockpit) {
         SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "VR needs OpenGL 3.3");
         return false;

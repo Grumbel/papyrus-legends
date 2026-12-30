@@ -85,8 +85,13 @@ bool video_open(Video *v, const char *title, bool wide, int samples)
                                  SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
     if (v->window)
         v->context = SDL_GL_CreateContext(v->window);
+    if (!v->context && samples) {
+        /* Not every display has multisampling. */
+        SDL_DestroyWindow(v->window);
+        return video_open(v, title, wide, 0);
+    }
     if (!v->context) {
-        SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO, "OpenGL: %s", SDL_GetError());
+        SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "OpenGL: %s", SDL_GetError());
         return false;
     }
 #ifndef __EMSCRIPTEN__ /* The browser sets the pace. */
