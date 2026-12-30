@@ -89,6 +89,12 @@
               exec dosbox-x -defaultconf -fastlaunch -exit -c 'mount c .' -c 'c:' -c "$program"
             '';
           };
+          dev = import ./nix/dev-commands.nix {
+            inherit pkgs;
+            game = "papyrus-legends";
+            cmakeFlags = [ "-DNUKED_OPL3_DIR=${nuked-opl3}" ];
+            libraries = [ pkgs.libuuid pkgs.libglvnd pkgs.vulkan-loader ];
+          };
           packages = {
             default = papyrus-legends;
             inherit papyrus-legends papyrus-legends-gles;
@@ -111,15 +117,15 @@
             papyrus-legends-win64 = win.win64App;
           };
           # `nix flake check` builds every program.
-          checks.default = pkgs.linkFarm "papyrus-legends-packages"
-            (removeAttrs packages [ "default" ]);
+          checks = removeAttrs packages [ "default" ] // import ./nix/checks.nix {
+            inherit pkgs self version;
+            programs = { papyrus-legends = papyrus-legends; };
+          };
           devShells.default = pkgs.mkShell {
             inputsFrom = [ papyrus-legends ];
-            shellHook = ''
-              export LD_LIBRARY_PATH=${runtimeLibraries}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
-            '';
+            inherit (dev) shellHook;
             # Unicorn is for tests/cpu.sh only.
-            packages = [ pkgs.unicorn (pkgs.python3.withPackages (p: [ p.capstone p.numpy p.pillow p.unicorn ])) ];
+            packages = dev.packages ++ [ pkgs.unicorn (pkgs.python3.withPackages (p: [ p.capstone p.numpy p.pillow p.unicorn ])) ];
           };
         });
       output = name: nixpkgs.lib.mapAttrs (_: outputs: outputs.${name}) perSystem;

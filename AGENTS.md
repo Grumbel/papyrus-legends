@@ -20,8 +20,10 @@ docs/REVERSE_ENGINEERING.md the original executables.
   Capstone and Unicorn for analysis.
 - Test with `--script` (see README.md) and look at the screenshots.
 - C17, no warnings with `-Wall -Wextra`. Every source file starts with
+  <!-- REUSE-IgnoreStart -->
   `/* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */` and
   `/* SPDX-License-Identifier: GPL-3.0-or-later */`.
+  <!-- REUSE-IgnoreEnd -->
 
 ## Source files
 

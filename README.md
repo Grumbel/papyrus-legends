@@ -170,3 +170,9 @@ instructions at the given image addresses run.
 
 GPL-3.0-or-later, see [LICENSES](LICENSES/GPL-3.0-or-later.txt). The games
 are not part of this project and belong to their owners.
+
+## Development shell
+
+In `nix develop`, `papyrus-legends-build` builds, `papyrus-legends-run` builds and starts it and `papyrus-legends-run-gdb` does so in
+the debugger; the files go to `/tmp/papyrus-legends-build` or `$PAPYRUS_LEGENDS_BUILD_DIR`.
+`nix flake check` builds everything.
