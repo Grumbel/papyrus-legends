@@ -127,8 +127,8 @@ let
     F12 opens the menu with save states and settings. Alt+Enter switches
     to full screen. --vr shows the game in a headset through OpenXR.
 
-    Settings are kept in %APPDATA%\\papyrus-legends, and save states and
-    other files of the games in %LOCALAPPDATA%\\papyrus-legends. The
+    Settings are kept in %APPDATA%\\papyrus-legends\\config, and save states
+    and other files of the games in %APPDATA%\\papyrus-legends\\state. The
     folder of the game is never changed.
 
     Windows 10 (1903) or newer, and OpenGL 3.3.

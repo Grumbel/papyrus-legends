@@ -25,7 +25,7 @@ cd "$GAMEDIR" || exit 1
 # The program looks for games below this folder. With several it asks which
 # one to play, and without any it shows where to put one.
 mkdir -p "$GAMEDIR/conf"
-export XDG_CONFIG_HOME="$GAMEDIR/conf"
+export XDG_CONFIG_HOME="$GAMEDIR/conf/config"
 export XDG_STATE_HOME="$GAMEDIR/conf/state"
 export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
 export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}"

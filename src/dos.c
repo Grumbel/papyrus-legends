@@ -43,10 +43,10 @@ bool dos_make_directories(char *path)
     return mkdir(path, 0700) == 0 || errno == EEXIST;
 }
 
-char *dos_user_directory(const char *variable, const char *fallback, bool roaming, const char *name)
+char *dos_user_directory(bool config, const char *title, const char *kind)
 {
-    char *base = platform_user_base(variable, fallback, roaming), *path;
-    int length = base ? asprintf(&path, "%s/%s", base, name) : -1;
+    char *base = platform_user_base(config), *path;
+    int length = base ? asprintf(&path, "%s/%s%s", base, title, kind) : -1;
     free(base);
     if (length < 0)
         return NULL;

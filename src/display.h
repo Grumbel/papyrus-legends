@@ -45,6 +45,8 @@ typedef struct {
 /* Without OpenGL the program still runs. Fails if VR was asked for and is
    not available. */
 bool display_open(Display *d, const char *title, VrMode vr, const Settings *settings);
+/* Goes on in the window. */
+void display_end_vr(Display *d);
 void display_close(Display *d);
 
 /* Waits for the headset, if there is one, takes the newest scene and draws

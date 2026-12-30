@@ -793,19 +793,6 @@ static void on_watch(uc_engine *uc, uint64_t address, uint32_t size, void *user)
             r.edi, r.ebp, load32(&h->machine, esp) - IMAGE_DELTA);
 }
 
-static void on_watch_write(uc_engine *uc, uc_mem_type type, uint64_t address, int size,
-                           int64_t value, void *user)
-{
-    (void)type;
-    Host *h = user;
-    if (h->watch_count++ >= WATCH_LIMIT)
-        return;
-    uint32_t eip;
-    uc_reg_read(uc, UC_X86_REG_EIP, &eip);
-    fprintf(stderr, "%8.3f %05x = %llx (%d bytes) near %05x\n", (double)h->now / 1e9,
-            (unsigned)address - IMAGE_DELTA, (unsigned long long)value, size, eip - IMAGE_DELTA);
-}
-
 static void add_watches(Host *h, const char *list)
 {
     while (list && *list) {
@@ -813,40 +800,9 @@ static void add_watches(Host *h, const char *list)
         uint64_t address = strtoul(list, &end, 16) + IMAGE_DELTA;
         uc_hook hook;
         uc_hook_add(h->machine.uc, &hook, UC_HOOK_CODE, (void *)on_watch, h, address, address);
-        uc_hook_add(h->machine.uc, &hook, UC_HOOK_MEM_WRITE, (void *)on_watch_write, h, address,
-                    address + 3);
         list = *end ? end + 1 : end;
     }
 }
-
-#ifndef PAPYRUS_INTERPRETER
-static void on_flag_sync(uc_engine *uc, uint64_t address, uint32_t size, void *user)
-{
-    (void)uc;
-    (void)address;
-    (void)size;
-    (void)user;
-}
-
-/* Unicorn 2.1.4 loses the zero flag when LOOPE ends because ECX reached
-   zero. The joystick loop tests it next and would start over with 2^32
-   rounds. Any code hook on the instruction stores the flags first. */
-static void work_around_loope(Host *h, uint32_t end)
-{
-    static const uint8_t start[] = {
-        0x22, 0xc4, /* and al,ah */
-        0x3a, 0xc4, /* cmp al,ah */
-        0xe1,       /* loope */
-    };
-    const uint8_t *memory = h->machine.memory;
-    const uint8_t *found = memmem(memory + IMAGE_DELTA, end - IMAGE_DELTA, start, sizeof start);
-    if (!found || found[6] != 0x74) /* je */
-        return;
-    uint64_t address = (uint64_t)(found - memory) + 4;
-    uc_hook hook;
-    uc_hook_add(h->machine.uc, &hook, UC_HOOK_CODE, (void *)on_flag_sync, NULL, address, address);
-}
-#endif
 
 static void on_controls(uc_engine *uc, uint64_t address, uint32_t size, void *user)
 {
@@ -1395,8 +1351,13 @@ static void show_picture(Window *w)
             show_menu(w);
         display_end(d);
     }
-    if (d->vr && vr_exit_requested(d->vr))
-        SDL_SetAtomicInt(&h->quit, 1);
+    if (d->vr && vr_exit_requested(d->vr)) {
+        /* The game goes on in the window. */
+        SDL_Log("VR: the runtime has ended");
+        display_end_vr(d);
+        w->menu.vr = false;
+        show_menu(w);
+    }
 #ifdef __EMSCRIPTEN__
     (void)start;
 #else
@@ -1427,13 +1388,11 @@ static void usage(void)
          "F12 opens a menu with save states and settings.\n\n"
          
 #ifdef _WIN32
-         "Settings are kept in %APPDATA%\\papyrus-legends, in indycar-racing,\n"
-         "indycar-racing-2, nascar-racing or nascar-racing-2. Other files that the game\n"
-         "writes are in %LOCALAPPDATA%\\papyrus-legends. "
+         "Settings are kept in %APPDATA%\\papyrus-legends\\config, and what the games write\n"
+         "in %APPDATA%\\papyrus-legends\\state. "
 #else
-         "Settings are kept in $XDG_CONFIG_HOME, in indycar-racing, indycar-racing-2,\n"
-         "nascar-racing or nascar-racing-2. Other files that the game writes are in\n"
-         "$XDG_STATE_HOME. "
+         "Settings are kept in $XDG_CONFIG_HOME/papyrus-legends, and what the games write\n"
+         "in $XDG_STATE_HOME/papyrus-legends. "
 #endif
          "The game directory is never changed. PAPYRUS_TRACE=1 logs DOS calls.");
 }
@@ -1539,9 +1498,10 @@ int main(int argc, char **argv)
     h->known = game != NULL;
     const char *title = h->known ? game->title : "IndyCar Racing";
     const char *name = h->known ? game->directory : "indycar-racing";
-    char *config = dos_user_directory("XDG_CONFIG_HOME", "/.config", true, name);
-    char *state = dos_user_directory("XDG_STATE_HOME", "/.local/state", false, name);
-    if (!config || !state || !dos_init(&h->dos, directory, config, state) || !add_hooks(h))
+    char *config = dos_user_directory(true, name, "");
+    char *files = dos_user_directory(false, name, "/files");
+    char *savestates = dos_user_directory(false, name, "/savestates");
+    if (!config || !files || !savestates || !dos_init(&h->dos, directory, config, files) || !add_hooks(h))
         return 1;
     h->program = state_checksum(file, size);
     free(file);
@@ -1565,12 +1525,9 @@ int main(int argc, char **argv)
     w->host = h;
     w->display = &display;
     settings_default(&w->settings);
-    if (SDL_asprintf(&w->settings_path, "%s/port.settings", config) < 0 ||
-        SDL_asprintf(&w->menu.directory, "%s/savestates", state) < 0 ||
-        !dos_make_directories(w->menu.directory)) {
-        fprintf(stderr, "papyrus-legends: cannot create the directory for save states\n");
+    w->menu.directory = savestates;
+    if (SDL_asprintf(&w->settings_path, "%s/port.settings", config) < 0)
         return 1;
-    }
     settings_load(&w->settings, w->settings_path);
     if (software)
         w->settings.opengl = 0;
@@ -1603,9 +1560,6 @@ int main(int argc, char **argv)
     if (!h->sound)
         return 1;
 
-#ifndef PAPYRUS_INTERPRETER
-    work_around_loope(h, image.end);
-#endif
     add_game_hooks(h);
     add_watches(h, getenv("PAPYRUS_WATCH"));
     svga_patch(&h->machine);
@@ -1640,9 +1594,9 @@ int main(int argc, char **argv)
     display_close(d);
     SDL_Quit();
     SDL_free(w->settings_path);
-    SDL_free(w->menu.directory);
+    free(savestates);
     free(config);
-    free(state);
+    free(files);
     SDL_free(directory);
     SDL_free(program);
     return ok ? h->machine.exit_code : 1;

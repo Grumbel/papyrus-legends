@@ -4,22 +4,19 @@
 #ifndef PAPYRUS_CPU_H
 #define PAPYRUS_CPU_H
 
-/* The CPU: Unicorn, or interpreter.c where Unicorn cannot generate code
-   (WebAssembly). The interpreter has the part of Unicorn's interface that
-   this program uses. */
+/* The CPU, see interpreter.c. It has the part of Unicorn's interface that
+   this program uses, so that tests/cpu.sh can compare the two. */
 
-#ifndef PAPYRUS_INTERPRETER
+#ifdef PAPYRUS_COMPARE_UNICORN
 
 #include <unicorn/unicorn.h>
-
-enum { CPU_BLOCKS_PER_HOOK = 1 };
 
 #else
 
 #include <stddef.h>
 #include <stdint.h>
 
-/* The interpreter calls the block hook less often than Unicorn. */
+/* The block hook is called once in so many blocks. */
 enum { CPU_BLOCKS_PER_HOOK = 128 };
 
 typedef struct uc_struct uc_engine;
@@ -45,7 +42,6 @@ enum {
     UC_HOOK_CODE = 1 << 2,
     UC_HOOK_BLOCK = 1 << 3,
     UC_HOOK_MEM_INVALID = 1 << 4,
-    UC_HOOK_MEM_WRITE = 1 << 11, /* Not supported. */
     UC_X86_INS_IN = 1,
     UC_X86_INS_OUT,
 };

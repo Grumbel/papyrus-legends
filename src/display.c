@@ -105,6 +105,13 @@ bool display_open(Display *d, const char *title, VrMode vr, const Settings *sett
     return true;
 }
 
+void display_end_vr(Display *d)
+{
+    vr_close(d->vr);
+    d->vr = NULL;
+    SDL_GL_SetSwapInterval(1);
+}
+
 void display_close(Display *d)
 {
     vr_close(d->vr);

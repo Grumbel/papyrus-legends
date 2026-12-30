@@ -59,14 +59,14 @@ switches to the original's flat picture, which is always 4:3.
 
 The game directory is never changed. Settings (`CONTROLS.CFG`,
 `CALIB.VAL` and `GAMEOPTS.CFG`) are saved in
-`$XDG_CONFIG_HOME/indycar-racing`, and all other files the game writes,
-such as replays, seasons and car setups, in
-`$XDG_STATE_HOME/indycar-racing`. The other games have their own
+`$XDG_CONFIG_HOME/papyrus-legends/indycar-racing`, and all other files the
+game writes, such as replays, seasons and car setups, in
+`$XDG_STATE_HOME/papyrus-legends/indycar-racing/files`. The other games have their own
 directories: `indycar-racing-2`, `nascar-racing` and `nascar-racing-2`.
 
 F12 opens a menu with save states and settings, see
-[Controls](docs/CONTROLS.md). Save states are in `savestates` in the state
-directory. They work anywhere, also in the middle of a race, and only with
+[Controls](docs/CONTROLS.md). Save states are in `savestates` next to
+`files`. They work anywhere, also in the middle of a race, and only with
 the same program. They do not contain the files that the game wrote:
 loading one keeps later seasons and setups. The settings of the menu are
 in `port.settings` in the configuration directory.
@@ -109,8 +109,8 @@ See [Controls](docs/CONTROLS.md) and the
 They need an x86_64 Linux to build on. `nix flake check` builds everything.
 The R36S and browsers draw with OpenGL ES 3.0 and have no VR.
 
-On Windows the settings are in `%APPDATA%\papyrus-legends`, and all other
-files in `%LOCALAPPDATA%\papyrus-legends`. The browser edition keeps the
+On Windows the settings are in `%APPDATA%\papyrus-legends\config`, and all
+other files in `%APPDATA%\papyrus-legends\state`. The browser edition keeps the
 games and all files in the browser's storage for the site.
 
 `CMakeLists.txt` lists the options for builds without Nix, which need
@@ -161,14 +161,10 @@ degrees and metres.
 
 `nix develop -c tests/cpu.sh` compares the interpreter with
 [Unicorn](https://www.unicorn-engine.org), one random instruction at a time.
-`-DPAPYRUS_INTERPRETER=OFF` builds the program with Unicorn, to find out
-whether the interpreter is to blame for something. Do not pass on such a
-program: parts of Unicorn are GPL-2.0-only, which does not fit the license of
-this one. `-DPAPYRUS_GLES=ON` uses OpenGL ES as in browsers.
+`-DPAPYRUS_GLES=ON` uses OpenGL ES as in browsers.
 
 `PAPYRUS_STATS=1` logs the speed each second. `PAPYRUS_NO_MESH=1` captures the track in every frame instead of keeping it, for comparison. `PAPYRUS_TRACE=1` logs DOS calls. `PAPYRUS_WATCH=ADDRESS,...` logs when
-instructions at the given image addresses run and, only with Unicorn, when
-memory there is written.
+instructions at the given image addresses run.
 
 ## License
 

@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-${CC:-cc} -DPAPYRUS_INTERPRETER -DPAPYRUS_JIT -o "$out/test" tests/cpu_test.c src/interpreter.c src/jit.c \
+${CC:-cc} -DPAPYRUS_JIT -o "$out/test" tests/cpu_test.c src/interpreter.c src/jit.c \
   src/platform.c -O2 -std=gnu17 -Wall -Wextra -Isrc -static -lm
 failed=0
 for length in 1 2 3 5 8 16; do

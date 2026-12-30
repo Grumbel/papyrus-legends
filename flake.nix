@@ -118,7 +118,7 @@
             shellHook = ''
               export LD_LIBRARY_PATH=${runtimeLibraries}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
             '';
-            # Unicorn is for tests/cpu.sh and -DPAPYRUS_INTERPRETER=OFF.
+            # Unicorn is for tests/cpu.sh only.
             packages = [ pkgs.unicorn (pkgs.python3.withPackages (p: [ p.capstone p.numpy p.pillow p.unicorn ])) ];
           };
         });

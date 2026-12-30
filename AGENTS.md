@@ -29,8 +29,8 @@ docs/REVERSE_ENGINEERING.md the original executables.
   VGA ports and scripts. The emulator has its own thread; the main thread
   owns the window and OpenGL.
 - `cpu.h`: the functions of `interpreter.c`, the x86 interpreter. They are
-  those of Unicorn, which `-DPAPYRUS_INTERPRETER=OFF` uses instead for
-  comparison. Never ship that: it is GPL-2.0-only in parts.
+  those of Unicorn, with which `tests/cpu.sh` compares it. The program itself
+  must not use Unicorn, which is GPL-2.0-only in parts.
 - `interpreter.h`: the state of the CPU, for `interpreter.c` and `jit.c`.
 - `jit.c`: translates the games to 64-bit ARM (`PAPYRUS_JIT`), which only
   Linux on ARM uses. The interpreter runs what it does not know. After the

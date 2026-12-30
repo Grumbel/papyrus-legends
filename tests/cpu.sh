@@ -9,9 +9,9 @@ cd "$(dirname "$0")/.."
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 flags=(-O2 -std=gnu17 -Wall -Wextra -Isrc -lm)
-cc -DPAPYRUS_INTERPRETER -o "$out/interpreter" tests/cpu_test.c src/interpreter.c src/platform.c "${flags[@]}" &
+cc -o "$out/interpreter" tests/cpu_test.c src/interpreter.c src/platform.c "${flags[@]}" &
 # shellcheck disable=SC2046
-cc $(pkg-config --cflags unicorn) -o "$out/unicorn" tests/cpu_test.c src/platform.c "${flags[@]}" $(pkg-config --libs unicorn) &
+cc -DPAPYRUS_COMPARE_UNICORN $(pkg-config --cflags unicorn) -o "$out/unicorn" tests/cpu_test.c src/platform.c "${flags[@]}" $(pkg-config --libs unicorn) &
 wait
 # Several seeds at the same time.
 for seed in 1 2 3 4; do

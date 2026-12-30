@@ -1,12 +1,10 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
-/* An interpreter for 32-bit protected-mode programs in ring 0, for hosts
-   without Unicorn. It has no paging, no privileges and no checks of segment
+/* An interpreter for 32-bit protected-mode programs in ring 0. It has no paging, no privileges and no checks of segment
    limits, and calculates with 64 instead of 80 bits in the FPU.
    tests/cpu.sh compares it with Unicorn. */
 
-#ifdef PAPYRUS_INTERPRETER
 #define _GNU_SOURCE
 
 #include "interpreter.h"
@@ -2250,5 +2248,3 @@ uc_err uc_emu_stop(uc_engine *uc)
     uc->stop = true;
     return UC_ERR_OK;
 }
-
-#endif
